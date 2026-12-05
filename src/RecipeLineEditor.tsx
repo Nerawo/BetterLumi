@@ -185,7 +185,7 @@ export function RecipeLineEditor({lines,setLines:onSetLines,pantry,compact=false
  return <div className={'line-editor'+(compact?' compact-lines':'')+(groups||batchDraft?' journal-grouped-lines':'')}>
   {groups&&onGroupsChange?<RecipeGroupsEditor groups={groups} lines={lines} onChange={(g,l)=>{onGroupsChange(g);setLines(l)}} renderGroup={renderGroup}/>:<>{batchDraft&&addActions()}{lines.map((line,index)=>renderLine(line,index))}{!batchDraft&&addActions()}</>}
   {storedPicking!==null&&<StoredFoodPicker close={()=>setStoredPicking(null)} onSelect={b=>{const previous=typeof storedPicking==='number'?lines[storedPicking]:undefined,line={...storedRecipeLine(b,previous),groupId:previous?previous.groupId:addGroup};setLines(storedPicking==='add'?[...lines,line]:lines.map((l,i)=>i===storedPicking?line:l));setStoredPicking(null)}}/>}
-  {picking!==null&&<IngredientPicker onFamily={onGroupsChange?(family,unit)=>{
+  {picking!==null&&<IngredientPicker onFamily={onGroupsChange||(mealDraft&&familyDraft?.actual)?(family,unit)=>{
    const prev=typeof picking==='number'?lines[picking]:undefined;
    const line=templateEditorLine(familyRecipeLine(family,{
     lineId:prev?.lineId??newId(),groupId:prev?prev.groupId:addGroup,
