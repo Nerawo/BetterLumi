@@ -2,7 +2,9 @@ import {IngredientArchive} from './IngredientManagement';
 import {currentTolerances,parseToleranceEvents} from './goal-tolerance-model';
 import './goal-tolerances-locale';
 import {GoalTolerancePanel} from './GoalTolerancePanel';
-import {History,SlidersHorizontal} from 'lucide-react';
+import {RecipeReplacementDialog} from './RecipeReplacementDialog';
+import {scanRecipeReferences} from './family-recipe-replacement';
+import {History,ListChecks,SlidersHorizontal} from 'lucide-react';
 import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { themeOptions, resolvedTheme } from "./themes";
@@ -35,6 +37,17 @@ export function More({
 }) {
   const { t, i18n } = useTranslation();
   const [panel, setPanel] = useState("");
+  const [audit,setAudit]=useState<Awaited<ReturnType<typeof scanRecipeReferences>>>();
+  const [scanning,setScanning]=useState(false);
+  async function checkReferences(){
+    setScanning(true);
+    try{
+      const result=await scanRecipeReferences();
+      if(result.matches.length)setAudit(result);
+      else notice(t('familyAuditEmpty'));
+    }catch{notice(t('failedMessage'))}
+    finally{setScanning(false)}
+  }
   const goals =
     useLiveQuery(() => goalTable.filter((g) => !g.deletedAt).toArray()) ?? [];
   const rows = [
@@ -60,6 +73,7 @@ export function More({
       action: () => setPanel("data"),
     },
     {key:"ingredientArchive",icon:Database,title:"ingredientArchive",action:()=>setPanel("ingredientArchive")},
+    {key:"familyAudit",icon:ListChecks,title:"familyAuditTitle",action:checkReferences},
     {
       key: "about",
       icon: Info,
@@ -74,6 +88,7 @@ export function More({
           <button
             type="button"
             key={key}
+            disabled={key==="familyAudit"&&scanning}
             data-setting={key}
             className="settings-row"
             aria-label={t(title)}
@@ -94,6 +109,7 @@ export function More({
         ))}
       </section>
 
+      {audit&&<RecipeReplacementDialog {...audit} close={()=>setAudit(undefined)}/>}
       {panel && (
         <Modal
           title={t(

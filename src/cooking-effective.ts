@@ -1,7 +1,7 @@
 import {convertRecipeLine} from './recipe-draft-units';
 import {scaleNutrition,unknownNutrition,type FamilyLine,type TemplateLine,type Recipe,type RecipeLine} from './domain';
 import {recipeServingLines,recipeYield} from './recipe-nutrition';
-import {addCookingIngredient,replaceCookingIngredient,changeCookingServings,removeCookingIngredient,setCookingQuantity,cookingFingerprint,validateCookingSession,visibleCookingEntries,type CookingSession} from './cooking-journal';
+import {cookingSelection,addCookingIngredient,replaceCookingIngredient,changeCookingServings,removeCookingIngredient,setCookingQuantity,cookingFingerprint,validateCookingSession,visibleCookingEntries,type CookingSession} from './cooking-journal';
 import {storageNutritionEqual} from './food-storage-model';
 import {lineNutrition,zeroNutrition} from './line-nutrition';
 export function requantifyLine(line:RecipeLine,quantity:number):RecipeLine{
@@ -19,11 +19,11 @@ export function cookingJournalLines(recipe:Recipe,session:CookingSession):Templa
   const entry=session.entries[index];if(!entry||entry.lineId!==recipe.lines[index].lineId||entry.fingerprint!==cookingFingerprint(recipe.lines[index]))throw Error('Recipe changed; reopen preparation');
   if(session.ingredientChanges?.removedEntries.some(r=>r.entryId===entry.id))return [];
   const replacement=session.ingredientChanges?.replacements?.find(r=>r.entryId===entry.id);
-  if(replacement)return recipeServingLines({servings:replacement.servings,lines:[{...replacement.line,groupId:line.groupId}]},session.servings);
+  if(replacement)return recipeServingLines({servings:replacement.servings,lines:[{...(replacement.member??replacement.line),groupId:line.groupId}]},session.servings);
   if(line.source==="family")return [line];
   return [{...line,...(session.version>=3?{lineId:entry.id}:{})}];
  });
- return [...lines,...(session.ingredientChanges?.addedLines.flatMap(a=>recipeServingLines({servings:a.servings,lines:[a.line]},session.servings))??[])];
+ return [...lines,...(session.ingredientChanges?.addedLines.flatMap(a=>recipeServingLines({servings:a.servings,lines:[{...(a.member??a.line),groupId:a.line.groupId}]},session.servings))??[])];
 }
 export function cookingPreparationLines(recipe:Recipe,session:CookingSession):RecipeLine[]{
  return cookingJournalLines(recipe,session).map(line=>{
@@ -49,7 +49,9 @@ export function changeCookingUnit(recipe:Recipe,session:CookingSession,id:string
  if(line.unit===unit)return session;
  const converted=convertRecipeLine(line,unit,factors);
  if(!converted)throw Error('Unsupported unit conversion');
- let next=replaceCookingIngredient(session,id,converted);
+ const change=cookingSelection(session,id);
+ if(change?.line.source==='family')throw Error('Unsupported family unit conversion');
+ let next=replaceCookingIngredient(session,id,converted,undefined,change?.explicitConcrete);
  const override=session.quantityOverrides?.find(o=>o.entryId===id);
  if(override){
   const actual=convertRecipeLine(requantifyLine(line,override.quantity),unit,factors);
@@ -65,6 +67,7 @@ export interface MealPreparation {
  servings:number;
  lines:RecipeLine[];
  unresolved?:FamilyLine[];
+ slots?:FamilyLine[];
  baseline:Recipe;
 }
 export function initializeMealPreparation(recipe:Recipe,fresh:CookingSession,draft:MealPreparation){
@@ -82,9 +85,17 @@ export function initializeMealPreparation(recipe:Recipe,fresh:CookingSession,dra
    continue;
   }
   if(!line){session=removeCookingIngredient(session,entries[index].id);continue}
+  if(base.source==='family'&&draft.slots){
+   const slot=draft.slots.find(s=>s.lineId===base.lineId);
+   session=slot?replaceCookingIngredient({...session,version:6},entries[index].id,slot,line)
+    :replaceCookingIngredient(session,entries[index].id,line,undefined,true);
+   retained.add(line);
+   continue;
+  }
   if(base.source==="family"||line.ingredientId!==base.ingredientId||(line.source??'pantry')!==(base.source??'pantry')||line.sourceBatchId!==base.sourceBatchId||line.unit!==base.unit||line.quantityBasis!==base.quantityBasis||
      line.name!==base.name||!storageNutritionEqual(requantifyLine(base,line.quantity).nutrition,lineNutrition(line))){
-   session=replaceCookingIngredient(session,entries[index].id,line);
+   session=base.source==='family'&&(base.unit!==line.unit||base.referenceIngredientId||session.version===6)
+    ?replaceCookingIngredient(session,entries[index].id,base,line):replaceCookingIngredient(session,entries[index].id,line);
    retained.add(line);
    continue;
   }

@@ -26,7 +26,7 @@ async function repack(id:string,count:number){
   await storage.repartition({operationId:nextId(),batchId:id,expectedRevision:(await batch(id)).revision,totalServings:count});
 }
 async function roundTrip(){
- const data=await exportAll();expect(data.version).toBe(21);await restoreAll(JSON.parse(JSON.stringify(data)));expect((await exportAll()).tables).toEqual(data.tables);return data;
+ const data=await exportAll();expect(data.version).toBe(23);await restoreAll(JSON.parse(JSON.stringify(data)));expect((await exportAll()).tables).toEqual(data.tables);return data;
 }
 afterEach(async()=>{for(const table of db.tables)await table.clear()});
 it('keeps packing separate from composition, derives per-serving snapshots, refunds and reconciles above output',async()=>{

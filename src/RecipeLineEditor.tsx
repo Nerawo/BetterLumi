@@ -1,3 +1,5 @@
+import {journalEditValue} from './journal-quantity';
+import {newId} from './ids';
 import {JournalDraftQuantity} from './JournalDraftQuantity';
 import {DraftIngredientRow} from './DraftIngredientRow';
 import {DraftMenu} from './RecipeDraftJournal';
@@ -20,11 +22,11 @@ import {useId,useRef,useState,type ReactNode} from 'react';
 import {useTranslation} from 'react-i18next';
 import {Plus,Trash2,ArrowLeftRight,ChevronDown} from 'lucide-react';
 import {IngredientPicker} from './IngredientPicker';
-import {automaticMember,commonUnits,familyOptions,memberName,type FamilyCatalog} from './families';
+import {automaticMember,commonUnits,familyOptions,familyCandidates,familyRecipeLine,familyUnitLabel,familySnapshot,familyMembers,memberName,type FamilyCatalog} from './families';
 import {pantryListNutrition} from './pantry-foods';
 import {unknownNutrition,type FamilyLine,type PantryItem} from './domain';
 import {recipeDisplayName,livePantryLine} from './live-nutrition';
-import {familyUnitNeedsReview,templateLine,type EditorLine} from './family-preparation';
+import {familyUnitNeedsReview,templateEditorLine,templateLine,type EditorLine} from './family-preparation';
 
 function FamilyOptionEnergy({option,id}:{option:FoodChoice;id:string}){
  const normalized=option.kind==='user'?pantryListNutrition(option.item):undefined;
@@ -34,21 +36,23 @@ function FamilyOptionEnergy({option,id}:{option:FoodChoice;id:string}){
  return <small id={id}>{energy}</small>;
 }
 
-export function InlineFamilyChoice({line,catalog,selectedId,resolvedName,invalid,choose,repair,cooking=false}:{line:FamilyLine;catalog:FamilyCatalog&{ready:boolean};selectedId?:string;resolvedName?:string;invalid?:boolean;choose:(id:string)=>void;repair?:(unit:'g'|'mL')=>void;cooking?:boolean}){
+export function InlineFamilyChoice({line,catalog,selectedId,resolvedName,invalid,choose,manual,repair,cooking=false}:{line:FamilyLine;catalog:FamilyCatalog&{ready:boolean};selectedId?:string;resolvedName?:string;invalid?:boolean;choose:(id:string)=>void;manual?:(id:string,quantity:number)=>void;repair?:(unit:'g'|'mL')=>void;cooking?:boolean}){
  const {t,i18n}=useTranslation();
  const [expanded,setExpanded]=useState(false),panelId=useId();
  const trigger=useRef<HTMLButtonElement>(null);
  const options=familyOptions(line,catalog);
+ const candidates=manual?familyCandidates(line,catalog):options;
+ const [pending,setPending]=useState<FoodChoice>(),[amount,setAmount]=useState('');
  const member=selectedId?options.find(option=>option.item.id===selectedId):automaticMember(line,catalog);
  const missing=invalid&&!member&&!resolvedName;
  const family=catalog.families.find(f=>f.id===line.familyId),name=cooking?line.name:family?.name??line.name;
  const familyName=cooking?<span className="journal-line-name">{name}</span>:<strong title={name}>{name}</strong>;
  if(!catalog.ready)return <>{familyName}{!cooking&&<div className="draft-source">{t('familyTitle')}</div>}</>;
- if(!options.length&&!resolvedName)return <>{familyName}<div className="draft-family-unit-review draft-unit-warning" tabIndex={-1}>
+ if(!candidates.length&&!resolvedName)return <>{familyName}<div className="draft-family-unit-review draft-unit-warning" tabIndex={-1}>
   <small>{t('draftUnsupportedUnit',{unit:line.unit==='g'?t('gramsUnit'):line.unit})}</small>
   {family&&repair&&commonUnits(family,catalog).filter(unit=>unit!==line.unit).map(unit=><button type="button" key={unit} onClick={()=>repair(unit)}>{t('familyDraftReviewUnit',{unit:unit==='g'?t('gramsUnit'):unit})}</button>)}
  </div></>;
- const disclosure=cooking?options.length>0:options.length>1||!resolvedName&&(!member||!!selectedId)&&options.length>0;
+ const disclosure=cooking?candidates.length>0:candidates.length>1||!resolvedName&&(!member||!!selectedId)&&candidates.length>0;
  const memberLabel=resolvedName??(member?memberName(member,i18n.language):undefined);
 
  const identity=cooking?<><span className="journal-line-name">{name}</span>{disclosure&&<ChevronDown size={12} aria-hidden="true"/>}</>:<><strong>{name}</strong><span className="draft-family-member-label" title={memberLabel}>
@@ -61,17 +65,21 @@ export function InlineFamilyChoice({line,catalog,selectedId,resolvedName,invalid
    :<span className="draft-family-identity" title={name}>{identity}</span>}
   {missing&&<small className="draft-family-error" id={panelId+'-error'} role="alert">{t('familyDraftRequired')}</small>}
   {disclosure&&expanded&&<span id={panelId} role="group" aria-label={t('familyChoose',{name})} className="draft-family-options">
-   {options.map((option,index)=>{
+   {candidates.map((option,index)=>{
     const productName=memberName(option,i18n.language);
-    const duplicate=cooking&&options.some(other=>other.item.id!==option.item.id&&memberName(other,i18n.language).toLocaleLowerCase()===productName.toLocaleLowerCase());
+    const duplicate=cooking&&candidates.some(other=>other.item.id!==option.item.id&&memberName(other,i18n.language).toLocaleLowerCase()===productName.toLocaleLowerCase());
     const source=duplicate?(option.kind==='user'?option.item.brand:t('referenceBuiltIn')):undefined;
     const label=source?productName+' / '+source:productName,energyId=panelId+'-energy-'+index;
-    return <button key={option.item.id} type="button" aria-label={label} aria-describedby={cooking?undefined:energyId} aria-pressed={member?.item.id===option.item.id} onClick={()=>{
-     choose(option.item.id);
+    return <button key={option.item.id} type="button" aria-label={label} aria-describedby={cooking?undefined:energyId} aria-pressed={(selectedId??member?.item.id)===option.item.id} onClick={()=>{
+     if(manual&&!options.some(o=>o.item.id===option.item.id)){choose(option.item.id);setPending(option);setAmount('');return}
+     setPending(undefined);choose(option.item.id);
      if(!cooking){setExpanded(false);trigger.current?.focus({preventScroll:true})}
     }}><span className="draft-family-dot" aria-hidden="true"/><span className="draft-family-option-name" title={label}>{label}</span>{!cooking&&<FamilyOptionEnergy option={option} id={energyId}/>}</button>;
    })}
   </span>}
+  {expanded&&pending&&manual&&<label>{t('familyManualAmount')} · {memberName(pending,i18n.language)}
+   <NumberInput step="any" enterKeyHint="done" aria-label={t('familyManualAmount')} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();event.currentTarget.blur()}}} value={amount} onChange={e=>setAmount(e.target.value)} /> {foodUnitLabel(pending,preferredFoodUnit(pending,catalog.preferences[pending.item.id]),i18n.language,catalog.preferences[pending.item.id])}
+   <button type="button" disabled={!amount.trim()||!Number.isFinite(Number(amount))||Number(amount)<=0} onClick={()=>{manual(pending.item.id,Number(amount));setPending(undefined);setExpanded(false)}}>{t('familyConfirmAmount')}</button></label>}
  </>;
 }
 
@@ -95,7 +103,12 @@ export function RecipeLineEditor({lines,setLines:onSetLines,pantry,compact=false
   setLines(picking==='add'?[...lines,line]:lines.map((old,index)=>index===picking?replacement:old));
   setPicking(null);
  };
- const renderLine=(line:EditorLine,index:number,grouping=false)=>{
+ const renderLine=(original:EditorLine,index:number,grouping=false)=>{
+   const familySlot=original.draftFamilyId?templateLine(original) as FamilyLine:undefined;
+   const catalog=familyDraft?.catalog;
+   const actual=familySlot&&catalog&&familyDraft?.actual?(original.draftFamilyMemberId?familyOptions(familySlot,catalog).find(m=>m.item.id===original.draftFamilyMemberId):automaticMember(familySlot,catalog)):undefined;
+   const line:EditorLine=original.draftFamilyActual??(actual&&catalog&&familySlot?familySnapshot(familySlot,actual,catalog,i18n.language):original);
+   const setActual=(product:EditorLine)=>setLines(lines.map((old,n)=>n!==index?old:familyDraft?.actual&&familySlot?{...original,draftFamilyMemberId:product.ingredientId,draftFamilyActual:product}:product));
    const templateCatalog=onGroupsChange?familyDraft?.catalog:undefined;
    const displayName=templateCatalog?recipeDisplayName(line,templateCatalog,i18n.language,line.draftFamilyId):line.name;
    const item=pantry.find(i=>i.id===line.ingredientId),reference=builtInFoods.find(food=>food.id===line.ingredientId);
@@ -103,19 +116,19 @@ export function RecipeLineEditor({lines,setLines:onSetLines,pantry,compact=false
    const choice=item?userChoice(item):reference?{kind:'built-in' as const,item:reference}:null,units=choice?availableUnits(choice,preferences[line.ingredientId]):[];
    const preparation=reference?referencePreparation(reference,i18n.language):'';
    const stateLabel=(mealDraft||batchDraft)?preparation.split(' · ').filter((part,index)=>index===0||part.includes('%')).join(' · '):preparation;
-   const amountControl=(groups||batchDraft)?<JournalDraftQuantity required={batchDraft} key={line.unit} line={line} onChange={updated=>setLines(lines.map((old,n)=>n===index?updated:old))}/>:<NumberInput aria-label={displayName+' '+t('quantity')} type="number" required min="0" step="any" key={line.unit} value={line.quantity} onChange={event=>{
+   const amountControl=(groups||batchDraft)?<JournalDraftQuantity required={batchDraft} key={line.unit} line={line} onChange={updated=>familySlot&&!line.ingredientId?setLines(lines.map((old,n)=>n===index?updated:old)):setActual(updated)}/>:<NumberInput aria-label={displayName+' '+t('quantity')} type="number" required min="0" step="any" key={line.unit} value={line.quantity} onChange={event=>{
      event.currentTarget.setCustomValidity(event.target.value!==''&&Number(event.target.value)<0?t('invalid'):'');
      if(event.target.value==='')return;const quantity=Number(event.target.value);if(!Number.isFinite(quantity)||quantity<0)return;
      setLines(lines.map((old,n)=>n===index?requantifyLine(old,quantity):old));
     }}/>;
-   const unitLabel=(value:string)=>value==='g'?t('gramsUnit'):value==='serving'?t('servingUnit'):value==='fraction'?t('storageFractionUnit'):foodUnitLabel(choice,value,i18n.language,preferences[line.ingredientId]);
+   const unitLabel=(value:string)=>value==='g'?t('gramsUnit'):value==='serving'?t('servingUnit'):value==='fraction'?t('storageFractionUnit'):familySlot&&catalog&&!choice?familyUnitLabel(familySlot,value,catalog,i18n.language):foodUnitLabel(choice,value,i18n.language,preferences[line.ingredientId]);
    const ingredientName=<><strong>{displayName}</strong>{displayItem?.brand&&displayItem.brand.trim().toLowerCase()!==displayName.trim().toLowerCase()&&<small className="ingredient-line-brand"> {displayItem.brand}</small>}{reference&&<><small className="ingredient-line-brand"> · {referencePreparation(reference,i18n.language)}</small>{showSourceInfo&&<ReferenceSourceInfo source={reference}/>}</>}{line.source==='batch'?<small className="ingredient-line-brand"> · {t('storageTab')}</small>:!item&&!reference&&<small>{t('sourceMissing')}</small>}</>;
    if(groups||batchDraft){
      const factors=choice&&line.source!=='batch'?recipeUnitFactors(choice,preferences[line.ingredientId]):new Map<string,number>();
-     const slot=line.draftFamilyId&&familyDraft&&!familyUnitNeedsReview(line)?templateLine(line) as FamilyLine:undefined;
+     const slot=familySlot&&familyDraft&&(familyDraft.actual||!familyUnitNeedsReview(original,catalog))?familySlot:undefined;
      const unsupported=!slot&&line.source!=='batch'&&!factors.has(line.unit);
      const templateFamily=!!line.draftFamilyId&&!familyDraft?.actual;
-     const validOptions=(templateFamily?['g','mL']:Array.from(factors.keys()).filter(unit=>(!!onGroupsChange&&unsupported)||convertRecipeLine(line,unit,factors)!==null))
+     const validOptions=(templateFamily&&catalog?[...new Set(['g','mL',...catalog.families.filter(f=>f.id===line.draftFamilyId).flatMap(f=>familyMembers(f,catalog)).flatMap(m=>[...recipeUnitFactors(m,catalog.preferences[m.item.id]).keys()])])]:Array.from(factors.keys()).filter(unit=>(!!onGroupsChange&&unsupported)||convertRecipeLine(line,unit,factors)!==null))
        .map(value=>({value,label:unitLabel(value)}));
      const id=line.lineId??(index+"-"+line.ingredientId);
      const replace=()=>line.source==="batch"&&batchDraft?setStoredPicking(index):setPicking(index);
@@ -124,22 +137,23 @@ export function RecipeLineEditor({lines,setLines:onSetLines,pantry,compact=false
        onDrop={(groupId,before)=>{
          const rest=lines.filter(l=>l.lineId!==line.lineId);
          const at=before?rest.findIndex(l=>l.lineId===before):rest.length;
-         rest.splice(at<0?rest.length:at,0,{...line,groupId});setLines(rest);
+         rest.splice(at<0?rest.length:at,0,{...original,groupId});setLines(rest);
        }}>
        <div className="draft-ingredient-name">{slot&&familyDraft?.actual?<InlineFamilyChoice key={slot.familyId} line={slot} catalog={familyDraft.catalog}
-        invalid={familyDraft.invalidLine===slot.lineId} selectedId={line.draftFamilyMemberId}
-        choose={memberId=>setLines(lines.map((old,n)=>n===index?{...old,draftFamilyMemberId:memberId}:old))}
+        invalid={familyDraft.invalidLine===slot.lineId} selectedId={original.draftFamilyMemberId} resolvedName={original.draftFamilyActual?.name} manual={(id,q)=>{const product=familyDraft.catalog.choices.get(id);if(!product)return;const p=preferences[id],unit=preferredFoodUnit(product,p);setActual({lineId:original.lineId,groupId:original.groupId,name:memberName(product,i18n.language),ingredientId:id,quantity:q,unit,nutrition:personalNutrition(product,q,unit,p)})}}
+        choose={memberId=>setLines(lines.map((old,n)=>n===index?{...original,draftFamilyMemberId:memberId,draftFamilyActual:undefined}:old))}
         repair={unit=>setLines(lines.map((old,n)=>n===index?{...old,unit,draftFamilyMemberId:undefined}:old))}/>:slot?<div className="draft-family-identity"><strong title={displayName}>{displayName}</strong><span className="draft-family-member-label">{t('familyTitle')}</span></div>:<><strong title={displayName}>{displayName}</strong><div className="draft-source">
          {reference?<>{stateLabel}{showSourceInfo&&!mealDraft&&<> · <ReferenceSourceInfo source={reference}/></>}</>
            :line.draftFamilyId?t('familyTitle'):line.source==='batch'?t('storageTab'):!displayItem?t('sourceMissing'):displayItem.brand?.trim().toLowerCase()!==displayName.trim().toLowerCase()?displayItem.brand:null}
        </div>{unsupported&&<small className="draft-unit-warning">{t('draftUnsupportedUnit',{unit:unitLabel(line.unit)})} <button type="button" onClick={()=>setPicking(index)}>{t('replaceIngredient')}</button></small>}</>}</div>
+       {actual&&familySlot&&line.unit!==familySlot.unit&&<small className="draft-source">{t('familyConvertedFrom',{quantity:journalEditValue(familySlot.quantity),unit:familyUnitLabel(familySlot,familySlot.unit,catalog!,i18n.language)})}</small>}
        <div className="recipe-line-amounts draft-amount">{amountControl}
        <span aria-hidden="true" className="journal-amount-ink"/>
        <DraftMenu directUnit={{value:line.unit,label:unitLabel(line.unit),name:displayName,fixed:validOptions.length===0||(validOptions.length===1&&validOptions[0].value===line.unit),options:validOptions,change:unit=>{
          if(templateFamily){setLines(lines.map((old,n)=>n===index?{...old,unit}:old));return}
          if(onGroupsChange&&unsupported){setLines(lines.map((old,n)=>n===index?livePantryLine({...old,unit},item,preferences[line.ingredientId]):old));return}
          const converted=convertRecipeLine(line,unit,factors);
-         if(converted)setLines(lines.map((old,n)=>n===index?converted:old));
+         if(converted)setActual(converted);
        }}} className="journal-line-menu" label={t('journalLineActions')+' '+displayName}
          leading={<button type="button" className="ingredient-replace-toggle" onClick={replace}>{t('replaceIngredient')}</button>}
          choices={[
@@ -173,7 +187,11 @@ export function RecipeLineEditor({lines,setLines:onSetLines,pantry,compact=false
   {storedPicking!==null&&<StoredFoodPicker close={()=>setStoredPicking(null)} onSelect={b=>{const previous=typeof storedPicking==='number'?lines[storedPicking]:undefined,line={...storedRecipeLine(b,previous),groupId:previous?previous.groupId:addGroup};setLines(storedPicking==='add'?[...lines,line]:lines.map((l,i)=>i===storedPicking?line:l));setStoredPicking(null)}}/>}
   {picking!==null&&<IngredientPicker onFamily={onGroupsChange?(family,unit)=>{
    const prev=typeof picking==='number'?lines[picking]:undefined;
-   const line:EditorLine={draftFamilyId:family.id,ingredientId:'',lineId:prev?.lineId,groupId:prev?prev.groupId:addGroup,name:family.name,quantity:prev?.quantity??100,unit:prev?.unit??unit,nutrition:unknownNutrition()};
+   const line=templateEditorLine(familyRecipeLine(family,{
+    lineId:prev?.lineId??newId(),groupId:prev?prev.groupId:addGroup,
+    referenceIngredientId:prev?.referenceIngredientId??(prev?.source!=='batch'?prev?.ingredientId||undefined:undefined),
+    quantity:prev?.quantity??(unit==='g'||unit==='mL'?100:1),unit:prev?.unit??unit,
+   }));
    setLines(picking==='add'?[...lines,line]:lines.map((l,i)=>i===picking?line:l));setPicking(null);
   }:undefined} onChooseStoredFood={groups&&allowStored?()=>{setStoredPicking(picking);setPicking(null)}:undefined} items={pantry} close={()=>setPicking(null)} onSelect={item=>chooseFood(userChoice(item))} onSelectBuiltIn={item=>chooseFood({kind:'built-in',item})}/>}
  </div>;

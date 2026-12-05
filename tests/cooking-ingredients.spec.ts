@@ -113,3 +113,77 @@ for(const origin of ['recipes','meal'])test('touch replacement in '+origin+' pre
   expect((await read(page,f.recipe.id)).recipe!.lines[0]).toMatchObject({ingredientId:f.egg.id,lineId:'milk',groupId:'filling'});
  }
 });
+
+for(const width of [320,390])test('replacement picker retains Family and member across restore at '+width,async({page})=>{
+ await page.setViewportSize({width,height:844});
+ const fixture=await seed(page,'en');
+ const ids=await page.evaluate(async()=>{
+  const d=await import('/src/domain.ts');
+  const items=['Milk One','Milk Two'].map((name,i)=>({...d.stamp(),name,nameZh:'',brand:'',basis:'100g' as const,referenceUnit:'mL' as const,servingGrams:null,calories:50+i*10,protein:3,carbs:4,fat:2}));
+  await d.db.ingredients.bulkPut(items);
+  const family={...d.stamp(),name:'牛奶',alternateName:'Milk',memberIds:items.map(i=>i.id),inUseIds:items.map(i=>i.id)};
+  await d.db.ingredientFamilies.put(family);
+  await d.db.settings.put({key:'familyTags:'+family.id,value:JSON.stringify(['betterlumi:ingredient-tag:dairy-eggs'])});
+  return {family:family.id,product:items[0].id,other:items[1].id};
+ });
+ const mode=page.locator('.cooking-mode'),row=mode.locator('[data-line-id="milk"]'),name=row.locator('.journal-line-name');
+ const open=async()=>{
+  await name.scrollIntoViewIfNeeded();
+  const touch={pointerType:'touch',pointerId:9,isPrimary:true,button:0,clientX:100,clientY:130};
+  await name.dispatchEvent('pointerdown',touch);
+  const confirm=page.locator('.draft-confirmation');
+  await expect(confirm).toBeVisible();await name.dispatchEvent('pointerup',touch);
+  await confirm.locator('.primary').tap();
+ };
+ const picker=page.locator('.ingredient-picker-modal');
+ const chooseFamily=async()=>{
+  await open();await picker.locator('input[type=search]').fill('Milk');
+  await expect(picker.locator('[data-family-option]').first()).toBeVisible();
+  await picker.locator('[data-family-option="'+ids.family+'"]').tap();
+  await expect(name).toHaveText('牛奶');
+ };
+ await open();
+ await picker.locator('[role=tab]').filter({hasText:/dairy/i}).first().tap();
+ await expect(picker.locator('[data-family-option="'+ids.family+'"]')).toBeVisible();
+ await picker.locator('.modal-head button').tap();
+ await chooseFamily();
+ await mode.locator('.journal-footer .primary').tap();
+ await expect(page.locator('.add-food-modal')).toHaveCount(0);
+ await row.locator('.draft-family-trigger').tap();
+ await row.getByRole('button',{name:'Milk One',exact:true}).tap();
+ await expect(name).toHaveText('牛奶');
+ await open();await picker.locator('input[type=search]').fill('Milk One');await picker.locator('[data-ingredient-id="'+ids.product+'"]').tap();
+ await expect(name).toHaveText('Milk One');
+ await chooseFamily();
+ await row.locator('.draft-family-trigger').tap();
+ await row.getByRole('button',{name:'Milk Two',exact:true}).tap();
+ await mode.locator('.modal-head button').tap();
+ await page.evaluate(async()=>{const d=await import('/src/domain.ts');await d.restoreAll(JSON.parse(JSON.stringify(await d.exportAll())))});
+ await page.reload();await page.locator('.start-cooking').tap();
+ await expect(name).toHaveText('牛奶');await row.locator('.draft-family-trigger').tap();
+ await expect(row.getByRole('button',{name:'Milk Two',exact:true})).toHaveAttribute('aria-pressed','true');
+ const state=await read(page,fixture.recipe.id);
+ expect(state.session.ingredientChanges.replacements[0].member).toMatchObject({name:'Milk Two',quantity:130,unit:'mL',nutrition:{calories:78}});
+ expect(state.recipe).toEqual(fixture.recipe);
+ await page.evaluate(async id=>(await import('/src/domain.ts')).db.ingredients.update(id,{calories:999}),ids.other);
+ await mode.locator('.journal-footer .primary').tap();
+ const meal=page.locator('.add-food-modal');
+ await meal.locator('[name=consumedServings]').fill('1');
+ await meal.locator('.add-food-footer .primary').tap();
+ await expect(meal).toHaveCount(0);
+ const saved=await page.evaluate(async id=>{
+  const d=await import('/src/domain.ts');
+  return {recipe:await d.recipes.get(id),meals:await d.foodLogs.toArray()};
+ },fixture.recipe.id);
+ expect(saved.meals[0].lines.find(l=>l.lineId==='milk')).toMatchObject({ingredientId:ids.other,name:'Milk Two'});
+ expect(saved.meals[0].lines.find(l=>l.lineId==='milk')!.nutrition.calories).toBeCloseTo(39);
+ expect(saved.recipe).toEqual(fixture.recipe);
+ await page.evaluate(async ({family,product})=>{
+  const d=await import('/src/domain.ts');await d.db.ingredientFamilies.update(family,{inUseIds:[product]});
+ },ids);
+ await page.goto('/recipes/'+fixture.recipe.id);await page.locator('.start-cooking').tap();
+ await chooseFamily();
+ const auto=await read(page,fixture.recipe.id);
+ expect(auto.session.ingredientChanges.replacements[0].member.ingredientId).toBe(ids.product);
+ expect(auto.meals).toEqual(saved.meals);
+});

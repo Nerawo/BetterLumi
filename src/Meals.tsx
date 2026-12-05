@@ -2,8 +2,9 @@ import {useLiveQuery} from 'dexie-react-hooks';
 import {stockViews,liveStockLines} from './stock-view';
 import {livePreparation,needsUnitReview} from './live-nutrition';
 import {useFamilies} from './FamilyUI';
-import {concreteLines,saveMealRecipeVersion} from './families';
-import {draftFromPrepared,resolveFamilyPreparation,templateEditorLine,templateLine,type EditorLine} from './family-preparation';
+import type {RecipeLine} from './domain';
+import {saveMealRecipeVersion} from './families';
+import {resolveFamilyPreparation,templateEditorLine,templateLine,type EditorLine} from './family-preparation';
 import {recipeNutritionRange} from './recipe-nutrition-range';
 import {CookingMode} from './CookingMode';
 import type {MealPreparation} from './cooking-effective';
@@ -67,6 +68,7 @@ import {
 export const categories=mealCategories;
 export interface MealDraft {
   fromCooking?:boolean;
+  frozenMembers?:RecipeLine[];
   date: string;
   recipe?: Recipe;
   recipeServings?: number;
@@ -134,10 +136,11 @@ export function AddFood({draft,recipes,pantry,close,notice:notify}:AddFoodProps)
   const originalPercent = historicalConsumptionPercent(initial?.consumptionPercent);
   const [consumptionPercent, setConsumptionPercent] = useState(originalPercent);
   const rawStock=useLiveQuery(()=>storedLines.some(l=>l.source==="batch")?stockViews():Promise.resolve([]),[storedLines]);
+  const [frozenMembers,setFrozenMembers]=useState(draft.frozenMembers);
   const resolveRecipe=source==="recipe"&&sourceBasis==="selected";
   const [reselectedStockLines,setReselectedStockLines]=useState<string[]>([]);
   const editorLines=useMemo(()=>{
-    if(resolveRecipe)return liveStockLines(livePreparation(storedLines,pantry,preferences,i18n.language),rawStock??[]);
+    if(resolveRecipe)return liveStockLines(livePreparation(storedLines,pantry,preferences,i18n.language,frozenMembers),rawStock??[]);
     return storedLines.map(line=>{
       if(line.lineId&&reselectedStockLines.includes(line.lineId))return liveStockLines([line],rawStock??[])[0];
       const basis=historicalBasisForLine(initial,line);
@@ -146,7 +149,7 @@ export function AddFood({draft,recipes,pantry,close,notice:notify}:AddFoodProps)
       if(line.unit!=='g'&&!batch)return line;
       return {...line,nutrition:basisLineNutrition(basis,line.unit==='g'?line.quantity:line.quantity/batch!.fractionPerUnit)};
     });
-  },[storedLines,resolveRecipe,pantry,preferences,i18n.language,rawStock,initial,reselectedStockLines]) as EditorLine[];
+  },[storedLines,frozenMembers,resolveRecipe,pantry,preferences,i18n.language,rawStock,initial,reselectedStockLines]) as EditorLine[];
   const draftLines=useMemo(()=>identifyRecipeLines(editorLines),[editorLines]);
   const {lines,unresolved}=useMemo(()=>resolveFamilyPreparation(editorLines,familyCatalog,i18n.language),[editorLines,familyCatalog,i18n.language]);
   const hasFamily=storedLines.some(line=>line.draftFamilyId);
@@ -207,6 +210,7 @@ export function AddFood({draft,recipes,pantry,close,notice:notify}:AddFoodProps)
     }
   };
   const chooseRecipe = (id:string) => {
+    setFrozenMembers(undefined);
     const recipe = recipes.find((r) => r.id === id);
     setInvalidFamilyLine(undefined);setAdjustOpen(false);setMessage('');
     setSaveLeftovers(false);setCookedWeight('');
@@ -236,7 +240,7 @@ export function AddFood({draft,recipes,pantry,close,notice:notify}:AddFoodProps)
   const choice=ingredient?userChoice(ingredient):builtIn?{kind:'built-in' as const,item:builtIn}:null;
   const factors=choice?recipeUnitFactors(choice,preferences[ingredientId]):new Map<string,number>();
   const unitLabel=(u:string)=>u==='g'?t('gramsUnit'):u==='serving'?t('servingUnit'):foodUnitLabel(choice,u,i18n.language,preferences[ingredientId]);
-  const setServings=(amount:number)=>{setQuantity(amount);if(Number.isFinite(amount)&&amount>0){setLines(scaleRecipeLines(draftLines,amount/lineServings));setLineServings(amount)}};
+  const setServings=(amount:number)=>{setQuantity(amount);if(Number.isFinite(amount)&&amount>0){setLines(scaleRecipeLines(draftLines,amount/lineServings).map(line=>line.draftFamilyActual?{...line,draftFamilyActual:scaleRecipeLines([line.draftFamilyActual],amount/lineServings)[0]}:line));setLineServings(amount)}};
   const selectedRecipe=recipes.find(item=>item.id===recipeId);
   const startPreparation=()=>{
     if(!selectedRecipe||!Number.isFinite(quantity)||quantity<=0)return;
@@ -245,11 +249,11 @@ export function AddFood({draft,recipes,pantry,close,notice:notify}:AddFoodProps)
     setBaseline(current);
     setPreparation({baseline:current,servings:quantity,lines:identifyRecipeLines(lines)});
   };
-  const returnPreparation=(prepared:Recipe)=>{
+  const returnPreparation=(prepared:Recipe,rows:EditorLine[],frozen:RecipeLine[])=>{
     const servings=recipeYield(prepared);
     setQuantity(servings);
     setLineServings(servings);
-    setLines(draftFromPrepared(preparation!.baseline,concreteLines(prepared),familyCatalog));
+    setLines(rows);setFrozenMembers(frozen);
     setPreparation(undefined);
   };
   const hasSource=source==="quick"||(source==="recipe"?!!recipeId||initial?.source==='recipe':!!ingredientId||initial?.source==="pantry");
@@ -319,7 +323,7 @@ export function AddFood({draft,recipes,pantry,close,notice:notify}:AddFoodProps)
     if(source==='recipe'&&draftLines.some(line=>needsFirstAllocationReview(initial,line,rawStock?.find(b=>b.id===line.sourceBatchId),consumptionPercent))){
       mealForm.current?.querySelector<HTMLElement>('[data-first-allocation-review] button')?.focus();return;
     }
-    if(resolveRecipe&&needsUnitReview(lines,pantry,preferences)){notice(t('liveUnitReview'));return}
+    if(resolveRecipe&&needsUnitReview(lines,pantry,preferences,frozenMembers)){notice(t('liveUnitReview'));return}
     if(((retainSnapshot||legacyPantry)&&originalPercent===0&&!initial.baseNutrition&&consumptionPercent!==0)
       || (legacyPantry && unit!==initial.unit && !(factors.has(unit)&&factors.has(initial.unit)))){notice(t("legacyNutritionUnavailable"));return}
     const f = new FormData(e.currentTarget);
@@ -344,8 +348,8 @@ export function AddFood({draft,recipes,pantry,close,notice:notify}:AddFoodProps)
           const ids=[...new Set(record.lines.filter(l=>l.source!=='batch').map(l=>l.ingredientId))];
           const items=(await db.ingredients.bulkGet(ids)).flatMap(item=>item?[item]:[]);
           const prefs=ingredientPreferenceRows((await db.settings.bulkGet(ids.map(id=>ingredientPreferencePrefix+id))).flatMap(row=>row?[row]:[]));
-          if(needsUnitReview(record.lines,items,prefs))throw new FoodStorageError('UNIT_REVIEW','Review recipe conversion');
-          record.lines=livePreparation(record.lines,items,prefs,i18n.language);
+          if(needsUnitReview(record.lines,items,prefs,frozenMembers))throw new FoodStorageError('UNIT_REVIEW','Review recipe conversion');
+          record.lines=livePreparation(record.lines,items,prefs,i18n.language,frozenMembers);
           record.baseNutrition=sumNutrition(record.lines.map(lineNutrition));
           record.nutrition=consumedNutrition(record.baseNutrition,consumptionPercent);
         }
@@ -479,7 +483,11 @@ export function AddFood({draft,recipes,pantry,close,notice:notify}:AddFoodProps)
                     <div className="journal-recipe-editor meal-lines"><RecipeLineEditor mealDraft groups={[]}
                       compact
                       lines={draftLines}
-                      setLines={setLines}
+                      setLines={next=>{
+                        setFrozenMembers(current=>current?.filter(member=>next.some(line=>line.lineId===member.lineId&&
+                          (line.draftFamilyId?line.draftFamilyMemberId:line.ingredientId)===member.ingredientId)));
+                        setLines(next);
+                      }}
                       allowStored={!initial?.leftoverBatchId}
                       pantry={pantry}
                       familyDraft={{catalog:familyCatalog,actual:true,invalidLine:invalidFamilyLine}}

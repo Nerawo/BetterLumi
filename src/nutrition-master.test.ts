@@ -23,7 +23,7 @@ it.each([true,false])('Backup 19 restores the exact nutrition-only settings with
  const saved=nutritionOnlyGoal(enabled);
  await goalTable.add(saved);
  const backup=await exportAll();
- expect(backup.version).toBe(21);
+ expect(backup.version).toBe(23);
  await restoreAll({...backup,version:19});
  expect(await goalTable.get(saved.id)).toEqual(saved);
  if(enabled){
@@ -39,7 +39,7 @@ it.each([true,false])('Backup 19 restores the exact nutrition-only settings with
  await saveGoalVersion({...config,nutritionEnabled:true},{id,revision});
  expect(await goalTable.get(id)).toMatchObject({...config,nutritionEnabled:true});
 });
-it.each(Array.from({length:19},(_,i)=>i+2))('restores Backup %i with its original Goal and Meal snapshots',async version=>{
+it.each(Array.from({length:21},(_,i)=>i+2))('restores Backup %i with its original Goal and Meal snapshots',async version=>{
  const oldMeal=food(date);
  await foodLogs.put(oldMeal);
  const oldGoal=goal(),backup=await exportAll();

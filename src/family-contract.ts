@@ -15,7 +15,7 @@ export function templateFromPreparation(original:Recipe, prepared:RecipeLine[]):
 
 export function checkPreparedMember(family:IngredientFamily|undefined,slot:FamilyLine,product:RecipeLine|undefined){
  if(!family||family.deletedAt)throw Error('familyReferenced');
- if(!product||product.source==='batch'||!family.memberIds.includes(product.ingredientId)||product.unit!==slot.unit)throw Error('familyUpdateUnit');
+ if(!product||slot.lineId!==product.lineId||product.source==='batch'||!family.memberIds.includes(product.ingredientId))throw Error('familyUpdateUnit');
 }
 export function validateFamilies(families:IngredientFamily[],items:PantryItem[],cards:Recipe[]){
  const known=new Set<string>([...builtInFoods.map(i=>i.id),...items.filter(i=>!i.deletedAt).map(i=>i.id)]);
@@ -34,6 +34,7 @@ export function validateFamilies(families:IngredientFamily[],items:PantryItem[],
 }
 export function validFamilyLine(l:FamilyLine){
  return !!l&&l.source==='family'&&typeof l.familyId==='string'&&!!l.familyId.trim()&&typeof l.lineId==='string'&&!!l.lineId.trim()&&
- typeof l.name==='string'&&!!l.name.trim()&&Number.isFinite(l.quantity)&&l.quantity>=0&&['g','mL'].includes(l.unit)&&
- Object.keys(l).every(k=>['source','familyId','lineId','groupId','name','quantity','unit'].includes(k));
+ typeof l.name==='string'&&!!l.name.trim()&&Number.isFinite(l.quantity)&&l.quantity>=0&&typeof l.unit==='string'&&l.unit.length>0&&l.unit.length<=40&&l.unit.trim()===l.unit&&
+ (l.referenceIngredientId===undefined||typeof l.referenceIngredientId==='string'&&!!l.referenceIngredientId.trim())&&
+ Object.keys(l).every(k=>['source','familyId','referenceIngredientId','lineId','groupId','name','quantity','unit'].includes(k));
 }

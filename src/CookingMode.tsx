@@ -1,6 +1,6 @@
 import {recipeDisplayName,livePreparation,needsUnitReview} from './live-nutrition';
 import {useFamilies} from './FamilyUI';
-import {automaticMember,concreteRecipe,familyOptions,familySnapshot} from './families';
+import {automaticMember,concreteRecipe,memberName,familyUnitLabel,familyCandidates,familyOptions,familySnapshot} from './families';
 import {draftFromPrepared,templateEditorLine,templateLine,type EditorLine} from './family-preparation';
 import {InlineFamilyChoice} from './RecipeLineEditor';
 import {RecipeNutritionStrip} from './RecipeNutritionStrip';
@@ -20,7 +20,7 @@ import {useTranslation} from 'react-i18next';
 import type {Recipe,PantryItem,RecipeLine,FamilyLine} from './domain';
 import {Modal,type Notice} from './ui';
 import {recipeYield,wholeRecipeNutrition} from './recipe-nutrition';
-import {recipeSections,changeCookingServings,setCookingQuantity,restoreCookingQuantity,visibleCookingEntries,hasCookingIngredientChanges,replaceCookingIngredient,addCookingIngredient,removeCookingIngredient,resetCookingPreparation,type CookingSession} from './cooking-journal';
+import {cookingSelection,recipeSections,changeCookingServings,setCookingQuantity,restoreCookingQuantity,visibleCookingEntries,hasCookingIngredientChanges,replaceCookingIngredient,addCookingIngredient,removeCookingIngredient,resetCookingPreparation,type CookingSession} from './cooking-journal';
 import {openCookingSession,saveCookingSession,discardCookingSession,updateRecipeFromCooking,updateCookingMethod} from './cooking-session';
 import {householdUnitLabel} from './household-units';
 import {useIngredientPreferences} from './useIngredientPreferences';
@@ -38,7 +38,7 @@ import {recipeUnitFactors} from './recipe-draft-units';
 import type {FoodChoice} from './reference-library';
 import {referenceName} from './reference-library';
 
-type CookingProps={historicalSource?:boolean;initialServings?:number;preparation?:MealPreparation;selectionLines?:EditorLine[];onReturnMeal?:(prepared:Recipe<RecipeLine>)=>void;recipe:Recipe;recipes:Recipe[];pantry:PantryItem[];date:string;notice:Notice;mealSaved:(date:string)=>void;close:()=>void};
+type CookingProps={historicalSource?:boolean;initialServings?:number;preparation?:MealPreparation;selectionLines?:EditorLine[];onReturnMeal?:(prepared:Recipe<RecipeLine>,rows:EditorLine[],frozen:RecipeLine[])=>void;recipe:Recipe;recipes:Recipe[];pantry:PantryItem[];date:string;notice:Notice;mealSaved:(date:string)=>void;close:()=>void};
 export function CookingMode({historicalSource=false,initialServings,recipe,recipes,pantry,date,notice,mealSaved,close,preparation,selectionLines,onReturnMeal}:CookingProps){
  const {t,i18n}=useTranslation(),preferences=useIngredientPreferences();
  const catalog=useFamilies(pantry);
@@ -73,17 +73,22 @@ export function CookingMode({historicalSource=false,initialServings,recipe,recip
    const member=automaticMember(line,catalog);
    if(member){
     const override=current.quantityOverrides?.find(o=>o.entryId===line.lineId);
-    next=replaceCookingIngredient(next,line.lineId,familySnapshot(line,member,catalog,i18n.language));
-    if(override)next=setCookingQuantity(next,line.lineId,override.quantity,override.unit);
+    const snapshot=familySnapshot(line,member,catalog,i18n.language);
+    next=replaceCookingIngredient({...next,version:6},line.lineId,line,snapshot);
+    if(override){
+     const actual=familySnapshot({...line,quantity:override.quantity},member,catalog,i18n.language);
+     next=setCookingQuantity(next,line.lineId,actual.quantity,actual.unit);
+    }
    }
   }
   return {...next,checked:current.checked};
  }
  function openSession(restart:boolean,initial?:MealPreparation){
-  const unresolved=selectionLines?.map(templateLine).filter((line):line is FamilyLine=>line.source==='family'&&!initial?.lines.some(l=>l.lineId===line.lineId));
-  return openCookingSession(recipe,restart,initial&&{...initial,unresolved},familyRecipe?resolveAutomatic:undefined,initialServings);
+  const slots=selectionLines?.map(templateLine).filter((line):line is FamilyLine=>line.source==='family');
+  const unresolved=slots?.filter(slot=>!initial?.lines.some(l=>l.lineId===slot.lineId));
+  return openCookingSession(recipe,restart,initial&&{...initial,slots,unresolved},resolveAutomatic,initialServings);
  }
- useEffect(()=>{let alive=true;if(familyRecipe&&!catalog.ready)return;
+ useEffect(()=>{let alive=true;if(!catalog.ready)return;
   const alreadyOpen=()=>currentSession.current?.recipeId===recipe.id&&currentSession.current.recipeRevision===recipe.revision;
   if(alreadyOpen())return;
   setQuantityEdit(undefined);
@@ -141,7 +146,7 @@ export function CookingMode({historicalSource=false,initialServings,recipe,recip
   const meaningful=current.checked.length||current.quantityOverrides?.length||current.servings!==recipeYield(recipe)||hasCookingIngredientChanges(current)||!!quantityEdit||amount!==String(recipeYield(recipe));
   if(meaningful&&!confirmed){setResetConfirm(true);return}
   let reset=resetCookingPreparation(recipe,current);
-  if(familyRecipe)reset=resolveAutomatic({...reset,version:4,ingredientChanges:{addedLines:[],removedEntries:[]}});
+  if(familyRecipe)reset=resolveAutomatic({...reset,version:reset.version===6?6:4,ingredientChanges:{addedLines:[],removedEntries:[]}});
   setInvalidSlot(undefined);
   if(await commit(reset)){setAmount(String(recipeYield(recipe)));setQuantityEdit(undefined);setResetConfirm(false)}
  };
@@ -164,9 +169,10 @@ export function CookingMode({historicalSource=false,initialServings,recipe,recip
   if((current.checked.length||current.quantityOverrides?.length||hasCookingIngredientChanges(current))&&!window.confirm(t(hasCookingIngredientChanges(current)?'journalServingIngredientsReset':current.quantityOverrides?.length?'journalServingOverrideReset':'journalServingReset'))){setAmount(String(current.servings));return false}
   setQuantityEdit(undefined);setAmount(String(n));return commit(changeCookingServings(current,n,true));
  };
+ const frozenMembers=(s:CookingSession)=>[...s.ingredientChanges?.addedLines??[],...s.ingredientChanges?.replacements??[]].flatMap(change=>change.member?[change.member]:[]);
  const currentPreparation=(s:CookingSession)=>{
   const actual=effectiveCookingRecipe(recipe,s);
-  return {...actual,lines:livePreparation(actual.lines,pantry,preferences,historicalSource?undefined:i18n.language)};
+  return {...actual,lines:livePreparation(actual.lines,pantry,preferences,historicalSource?undefined:i18n.language,frozenMembers(s))};
  };
  const prepareDestination=async()=>{
   mealIntent.current=false;if(saving.current)return;
@@ -180,7 +186,7 @@ export function CookingMode({historicalSource=false,initialServings,recipe,recip
    row?.scrollIntoView({block:'center'});row?.querySelector<HTMLElement>('.draft-family-trigger,.draft-family-unit-review')?.focus({preventScroll:true});
    return;
   }
-  try{const prepared=currentPreparation(current);if(needsUnitReview(prepared.lines,pantry,preferences)){setError(t('liveUnitReview'));return}if(!prepared.lines.length){setError(t('journalIngredientsEmpty'));return}}catch{setError(t('journalQuantityInvalid'));return}
+  try{const prepared=currentPreparation(current);if(needsUnitReview(prepared.lines,pantry,preferences,frozenMembers(current))){setError(t('liveUnitReview'));return}if(!prepared.lines.length){setError(t('journalIngredientsEmpty'));return}}catch{setError(t('journalQuantityInvalid'));return}
   mealScroll.current=body.current?.scrollTop??0;
   return current.servings;
  };
@@ -188,15 +194,25 @@ export function CookingMode({historicalSource=false,initialServings,recipe,recip
   const servings=await prepareDestination(),active=currentSession.current;
   if(!servings||!active)return;
   const prepared=currentPreparation(active);
+  const inherited={...recipe,lines:recipe.lines.filter(l=>{
+   const change=l.lineId&&cookingSelection(active,l.lineId);
+   return !change||(!change.explicitConcrete&&change.line.source!=='family');
+  })};
+  const rows=draftFromPrepared(inherited,prepared.lines,catalog).map((row,index)=>{
+   const actual=prepared.lines[index],change=actual.lineId&&cookingSelection(active,actual.lineId);
+   if(!change||change.line.source!=='family'||!change.member)return row;
+   const slot={...change.line,quantity:change.line.quantity*(active.servings/change.servings),groupId:actual.groupId};
+   return {...templateEditorLine(slot),draftFamilyActual:actual,draftFamilyMemberId:actual.ingredientId};
+  }),frozen=frozenMembers(active);
   if(onReturnMeal){
    const entries=visibleCookingEntries(active);
    const lines=prepared.lines.map((line,i)=>{
     const id=entries[i].id;
     return {...line,lineId:id};
    });
-   await finishPreparation(()=>onReturnMeal({...prepared,lines}));
+   await finishPreparation(()=>onReturnMeal({...prepared,lines},rows,frozen));
   }else{
-   setMealDraft({date,fromCooking:true,recipe:prepared,recipeServings:servings,preparationLines:draftFromPrepared(recipe,prepared.lines,catalog),onCommitted:savedDate=>{void finishPreparation(()=>mealSaved(savedDate))}});
+   setMealDraft({date,fromCooking:true,recipe:prepared,recipeServings:servings,preparationLines:rows,frozenMembers:frozen,onCommitted:savedDate=>{void finishPreparation(()=>mealSaved(savedDate))}});
   }
  };
  const beginBatch=async()=>{const servings=await prepareDestination();if(servings&&currentSession.current){setBatchRecipe(currentPreparation(currentSession.current));setBatchServings(servings)}};
@@ -216,38 +232,70 @@ export function CookingMode({historicalSource=false,initialServings,recipe,recip
  const lines=viewSession?cookingJournalLines(viewRecipe,viewSession).map(templateEditorLine):[];
  const entries=viewSession?visibleCookingEntries(viewSession):[];
  const closePicker=()=>{setPicking(undefined);setReplacement(undefined)};
- const chooseLine=async(line:RecipeLine)=>{
+ const chooseLine=async(line:RecipeLine|FamilyLine,member?:RecipeLine)=>{
   const current=currentSession.current;
   if(!current||busy)return;
   try{
    if(replacement&&!visibleCookingEntries(current).some(e=>e.id===replacement.id&&e.fingerprint===replacement.fingerprint))throw Error('Ingredient changed');
-   const next=replacement?replaceCookingIngredient(current,replacement.id,line):addCookingIngredient(current,line);
+   let next:CookingSession;
+   if(replacement){
+    const originalFamily=recipe.lines.some(l=>l.source==='family'&&l.lineId===replacement.id);
+    next=replaceCookingIngredient(current,replacement.id,line,member,line.source!=='family'&&originalFamily?true:undefined);
+   }else if(line.source!=='family')next=addCookingIngredient(current,line);
+   else return;
    if(await commit(next))closePicker();
   }catch{closePicker();setError(t('journalError'))}
+ };
+ const replacingIndex=replacement?entries.findIndex(e=>e.id===replacement.id):-1;
+ const replacingLine=lines[replacingIndex];
+ const replacingAmount=session?.quantityOverrides?.find(o=>o.entryId===replacement?.id)?.quantity??replacingLine?.quantity;
+ const selectedChange=session&&replacement?cookingSelection(session,replacement.id):undefined;
+ const selectedFamily=selectedChange?.line.source==='family'?selectedChange.line:!selectedChange?.explicitConcrete&&replacement?viewRecipe.lines.find(l=>l.lineId===replacement.id&&l.source==='family'):undefined;
+ const chooseFamily=(family:{id:string;name:string})=>{
+  if(!replacement||!replacingLine)return;
+  const unit=replacingLine.unit;
+  const referenceIngredientId=selectedFamily?.source==='family'?selectedFamily.referenceIngredientId:replacingLine.source!=='batch'?replacingLine.ingredientId:undefined;
+  const line:FamilyLine={source:'family',familyId:family.id,lineId:replacement.id,name:family.name,quantity:replacingAmount,unit,...(referenceIngredientId&&!['g','mL'].includes(unit)?{referenceIngredientId}:{})};
+  const product=automaticMember(line,catalog);
+  void chooseLine(line,product?familySnapshot(line,product,catalog,i18n.language):undefined);
  };
  const chooseFood=(choice:FoodChoice)=>{
   const pref=preferences[choice.item.id],units=recipeUnitFactors(choice,pref);
   const preferred=preferredFoodUnit(choice,pref);
-  const unit=units.has(preferred)?preferred:units.keys().next().value;
+  const keepAmount=selectedFamily?.source==='family'&&!!replacingLine&&units.has(replacingLine.unit);
+  const unit=keepAmount?replacingLine.unit:units.has(preferred)?preferred:units.keys().next().value;
   if(!unit){closePicker();setError(t('journalQuantityInvalid'));return}
-  const quantity=personalQuantity(choice,unit);
+  const quantity=keepAmount?replacingAmount:personalQuantity(choice,unit);
   void chooseLine({ingredientId:choice.item.id,name:choice.kind==='user'?choice.item.name:referenceName(choice.item,i18n.language),
    quantity,unit,nutrition:personalNutrition(choice,quantity,unit,pref)});
  };
  const requestRemoval=(id:string,name:string)=>{if(currentSession.current&&!busy)setRemoving({id,name})};
- const chooseFamilyProduct=(line:Extract<Recipe['lines'][number],{source:'family'}>,id:string,productId:string)=>{
+ const chooseFamilyProduct=(line:FamilyLine,id:string,productId:string,quantity?:number)=>{
   const current=currentSession.current;if(!current||busy)return;
-  const product=familyOptions(line,catalog).find(member=>member.item.id===productId);
+  const product=familyCandidates(line,catalog).find(member=>member.item.id===productId);
   if(!product)return;
+  if(quantity===undefined&&!familyOptions(line,catalog).includes(product)){
+   void commit({...replaceCookingIngredient({...current,version:6},id,line),checked:current.checked});
+   return;
+  }
   const previous=current.quantityOverrides?.find(override=>override.entryId===id);
-  let next=replaceCookingIngredient(current,id,familySnapshot(line,product,catalog,i18n.language));
-  if(previous?.unit===line.unit)next=setCookingQuantity(next,id,previous.quantity,line.unit);
+  const p=preferences[productId],unit=preferredFoodUnit(product,p);
+  const snapshot=quantity===undefined?familySnapshot(line,product,catalog,i18n.language):{lineId:id,ingredientId:productId,name:memberName(product,i18n.language),quantity,unit,nutrition:personalNutrition(product,quantity,unit,p)};
+
+  let next=replaceCookingIngredient({...current,version:6},id,line,snapshot);
+  if(quantity===undefined&&previous?.unit===snapshot.unit)next=setCookingQuantity(next,id,previous.quantity,snapshot.unit);
   setInvalidSlot(undefined);
   void commit({...next,checked:current.checked});
  };
  const stepperAmount=Number.isFinite(Number(amount))&&Number(amount)>0?Number(amount):session?.servings??1;
  const sections=recipeSections({...viewRecipe,lines});
- const meaningfulOverrides=!!session&&((session.ingredientChanges?.addedLines.length||session.ingredientChanges?.removedEntries.length||session.ingredientChanges?.replacements?.some(r=>!viewRecipe.lines.some(l=>l.source==="family"&&l.lineId===r.entryId&&l.unit===r.line.unit&&l.quantity*r.servings/recipeYield(viewRecipe)===r.line.quantity)))||session.quantityOverrides?.some(o=>{const index=entries.findIndex(e=>e.id===o.entryId);return index>=0&&o.fingerprint===entries[index].fingerprint&&o.unit===lines[index]?.unit&&o.quantity!==lines[index]?.quantity}));
+ const meaningfulOverrides=!!session&&((session.ingredientChanges?.addedLines.length||session.ingredientChanges?.removedEntries.length||session.ingredientChanges?.replacements?.some(change=>{
+   const original=viewRecipe.lines.find(l=>l.lineId===change.entryId);
+   if(original?.source!=='family'||change.explicitConcrete)return true;
+   const slot=change.line;
+   return slot.unit!==original.unit||slot.quantity!==original.quantity*(change.servings/recipeYield(viewRecipe))||
+    slot.source==='family'&&(slot.familyId!==original.familyId||slot.referenceIngredientId!==original.referenceIngredientId);
+  }))||session.quantityOverrides?.some(o=>{const index=entries.findIndex(e=>e.id===o.entryId);return index>=0&&o.fingerprint===entries[index].fingerprint&&o.unit===lines[index]?.unit&&o.quantity!==lines[index]?.quantity}));
  return <><Modal title={viewRecipe.name} eyebrow="COOKING JOURNAL" close={()=>void leave()} className="recipe-detail-modal cooking-mode">
   <div ref={body} className="journal-scroll">
    {error&&<p role="alert">{error} {!session&&<button type="button" disabled={busy} onClick={async()=>{setBusy(true);try{const next=await openSession(true,preparation);setSession(next);currentSession.current=next;setAmount(String(next.servings));setError('')}catch{setError(t('journalError'))}finally{setBusy(false)}}}>{t('journalRestart')}</button>}</p>}
@@ -262,25 +310,27 @@ export function CookingMode({historicalSource=false,initialServings,recipe,recip
      </section>
      <section className="journal-ingredients-section"><div className="journal-method-heading journal-ingredients-heading"><h3><JournalHeading>Ingredients</JournalHeading></h3><button type="button" className="journal-ingredient-add" aria-label={t('ingredientPickerAdd')} disabled={busy} onClick={()=>setPicking('pantry')}><Plus size={16} aria-hidden="true"/></button></div>{!lines.length&&<p className="muted">{t('journalIngredientsEmpty')}</p>}
       {sections.filter(g=>g.lines.length).map(g=><div className="journal-ingredient-group" key={g.id}>{(viewRecipe.ingredientGroups?.length??0)>0&&<h4><JournalHeading>{g.name||t('journalUngrouped')}</JournalHeading></h4>}
-       {g.lines.map(l=>{const index=lines.indexOf(l),id=entries[index].id,checked=session.checked.includes(id),override=session.quantityOverrides?.find(o=>o.entryId===id),quantity=override?.quantity??l.quantity,labelFor=(unit:string)=>unit==='fraction'?'% '+t('storageReference'):unit==='g'?t('gramsUnit'):unit==='serving'?t('servingUnit'):householdUnitLabel(l.ingredientId,unit,i18n.language,preferences[l.ingredientId]?.units);
+       {g.lines.map(l=>{const index=lines.indexOf(l),id=entries[index].id,checked=session.checked.includes(id),override=session.quantityOverrides?.find(o=>o.entryId===id),quantity=override?.quantity??l.quantity,labelFor=(unit:string)=>unit==='fraction'?'% '+t('storageReference'):unit==='g'?t('gramsUnit'):unit==='serving'?t('servingUnit'):l.draftFamilyId?familyUnitLabel(templateLine(l) as FamilyLine,unit,catalog,i18n.language):householdUnitLabel(l.ingredientId,unit,i18n.language,preferences[l.ingredientId]?.units);
         const inputQuantity=l.unit==='fraction'?quantity*100:quantity;
         const displayQuantity=journalEditValue(inputQuantity);
         const unitLabel=labelFor(l.unit),item=pantry.find(p=>p.id===l.ingredientId),builtin=builtInFoods.find(b=>b.id===l.ingredientId);
         const choice=item?userChoice(item):builtin?{kind:'built-in' as const,item:builtin}:null;
         const factors=choice&&l.source!=='batch'?recipeUnitFactors(choice,preferences[l.ingredientId]):new Map<string,number>();
         const options=Array.from(factors.keys()).filter(unit=>convertRecipeLine({...l,quantity},unit,factors)).map(value=>({value,label:labelFor(value)}));
-        const slot=viewRecipe.lines.find(line=>line.source==='family'&&line.lineId===id);
+        const change=cookingSelection(session,id);
+        const slot=change?.line.source==='family'?change.line:change?.explicitConcrete?undefined:viewRecipe.lines.find(line=>line.source==='family'&&line.lineId===id);
         const displayLine=slot?.source==='family'?slot:l;
-        const rowName=historicalSource?displayLine.name:recipeDisplayName(displayLine,catalog,i18n.language);
+        const rowName=historicalSource&&change?.line.source!=='family'?displayLine.name:recipeDisplayName(displayLine,catalog,i18n.language);
         const slotAmount=slot?.source==='family'&&l.unit!=='g'&&l.unit!=='mL'?convertRecipeLine({...l,quantity},slot.unit,factors):null;
         const family:FamilyLine|undefined=slot?.source!=='family'?undefined
+         :change?.line.source==='family'?{...slot,name:rowName,quantity:slot.quantity*session.servings/change.servings}
          :l.unit==='g'||l.unit==='mL'?{...slot,name:rowName,unit:l.unit,quantity:l.quantity}
-         :slotAmount?{...slot,name:rowName,quantity:slotAmount.quantity}:undefined;
-        const picker=<DraftUnitPicker open={unitMenu===id} setOpen={open=>setUnitMenu(open?id:undefined)} units={{name:rowName,value:l.unit,label:unitLabel,options,fixed:options.length<2,disabled:busy,
+         :slotAmount?{...slot,name:rowName,quantity:slotAmount.quantity}:{...slot,name:rowName,quantity:l.quantity};
+        const picker=<DraftUnitPicker open={unitMenu===id} setOpen={open=>setUnitMenu(open?id:undefined)} units={{name:rowName,value:l.unit,label:unitLabel,options,fixed:options.length<2||change?.line.source==='family',disabled:busy,
          change:unit=>{if(busy||!currentSession.current)return;try{void commit(changeCookingUnit(viewRecipe,currentSession.current,id,unit,factors))}catch{setError(t('journalQuantityInvalid'))}}}}/>;
         return <DraftIngredientRow key={id} id={id} name={rowName} cookingRemoval={()=>requestRemoval(id,rowName)} onReplace={()=>{setReplacement({id,fingerprint:entries[index].fingerprint});setPicking("pantry")}} disabled={busy||!!picking}><div className={'journal-check-row'+(checked?' is-checked':'')+(quantityEdit===id?' is-editing':'')} key={id} tabIndex={0} role="group" aria-label={rowName} aria-description={t('journalRemoveHint')} aria-keyshortcuts="Delete Shift+F10" onKeyDown={event=>{if(event.target===event.currentTarget&&!busy&&!quantityEdit&&(event.key==="Delete"||event.shiftKey&&event.key==="F10")){event.preventDefault();requestRemoval(id,rowName)}}}>
         <input id={`cooking-check-${id}`} type="checkbox" aria-label={rowName} checked={checked} disabled={busy} onChange={()=>void commit({...session,checked:checked?session.checked.filter(x=>x!==id):[...session.checked,id]})}/>
-        <span>{family?<span className="journal-family-choice"><InlineFamilyChoice cooking line={family} catalog={catalog} selectedId={l.ingredientId||undefined} resolvedName={l.draftFamilyId?undefined:l.name} invalid={invalidSlot===id} choose={productId=>{if(productId!==l.ingredientId)chooseFamilyProduct(family,id,productId)}}/></span>:<span><span className="journal-line-name" role="button" tabIndex={0} aria-label={t("replaceIngredient")+" "+rowName}>{rowName}</span></span>}<small className={'journal-quantity'+(override?' is-overridden':'')}>
+        <span>{family?<span className="journal-family-choice"><InlineFamilyChoice cooking line={family} catalog={catalog} manual={(productId,q)=>chooseFamilyProduct(family,id,productId,q)} selectedId={l.ingredientId||undefined} resolvedName={l.draftFamilyId?undefined:l.name} invalid={invalidSlot===id} choose={productId=>{if(productId!==l.ingredientId)chooseFamilyProduct(family,id,productId)}}/></span>:<span><span className="journal-line-name" role="button" tabIndex={0} aria-label={t("replaceIngredient")+" "+rowName}>{rowName}</span></span>}<small className={'journal-quantity'+(override?' is-overridden':'')}>
          <span className="journal-amount-ink" aria-hidden="true"/><span className="journal-quantity-measure" aria-hidden="true"><span className="journal-quantity-value">{displayQuantity}{" "}</span><span className="journal-quantity-unit">{unitLabel}</span></span>
          {quantityEdit===id?<span className="journal-quantity-edit">
           <JournalQuantityInput autoFocus quantity={inputQuantity} label={t('journalQuantityFor',{name:rowName})}
@@ -293,9 +343,9 @@ export function CookingMode({historicalSource=false,initialServings,recipe,recip
       </div>)}
      </section>
     </div>
-    {!concreteRecipe(viewRecipe)&&viewSession&&!lines.some(l=>l.draftFamilyId)&&<RecipeNutritionStrip value={wholeRecipeNutrition(livePreparation(effectiveCookingRecipe(viewRecipe,viewSession).lines,pantry,preferences))}/>}
+    {viewSession&&(!concreteRecipe(viewRecipe)||frozenMembers(viewSession).length>0)&&!lines.some(l=>l.draftFamilyId)&&<RecipeNutritionStrip value={wholeRecipeNutrition(livePreparation(effectiveCookingRecipe(viewRecipe,viewSession).lines,pantry,preferences,undefined,frozenMembers(viewSession)))}/>}
    </>}
   </div>
   <div className="form-actions journal-footer"><div className="journal-prep-actions"><button type="button" className="journal-reset" disabled={!session||busy} onPointerDown={()=>{mealIntent.current=true}} onPointerCancel={()=>{mealIntent.current=false}} onClick={()=>{mealIntent.current=false;void resetPreparation()}}>{t('journalResetPreparation')}</button>{meaningfulOverrides&&!isBuiltInRecipe(recipe)&&<button type="button" className="journal-update" disabled={!session||busy||hasMethodChanges||!lines.length} title={hasMethodChanges?t('journalMethodSaveFirst'):undefined} onPointerDown={()=>{mealIntent.current=true}} onPointerCancel={()=>{mealIntent.current=false}} onClick={async()=>{if(await prepareDestination())setUpdateConfirm(true)}}>{t("journalUpdateRecipe")}</button>}</div><button type="button" className="primary" disabled={!session||busy||hasMethodChanges||!lines.length} title={hasMethodChanges?t('journalMethodSaveFirst'):undefined} onPointerDown={()=>{mealIntent.current=true}} onPointerCancel={()=>{mealIntent.current=false}} onClick={()=>void beginMeal()} data-confirm-preparation={onReturnMeal?true:undefined}>{!onReturnMeal&&<Plus size={14} aria-hidden="true"/>}{t(onReturnMeal?'journalConfirmPreparation':'journalAddMeal')}</button>{!onReturnMeal&&<button type="button" className="secondary journal-add-storage" disabled={!session||busy||hasMethodChanges||!lines.length} title={hasMethodChanges?t('journalMethodSaveFirst'):undefined} onPointerDown={()=>{mealIntent.current=true}} onPointerCancel={()=>{mealIntent.current=false}} onClick={()=>void beginBatch()}><Plus size={14} aria-hidden="true"/>{t('journalAddStorage')}</button>}</div>
- </Modal>{picking==='pantry'&&<IngredientPicker items={pantry} close={closePicker} onChooseStoredFood={()=>setPicking('batch')} onSelect={item=>chooseFood(userChoice(item))} onSelectBuiltIn={item=>chooseFood({kind:'built-in',item})}/>}{picking==='batch'&&<StoredFoodPicker close={closePicker} onSelect={batch=>void chooseLine(storedRecipeLine(batch))}/>}{removing&&<Modal title={t('journalRemoveTitle',{name:removing.name})} close={()=>{if(!busy)setRemoving(undefined)}} className="goal-editor-modal journal-remove-confirm"><div className="modal-scroll"><p>{t('journalRemoveHelp')}</p></div><div className="form-actions"><button type="button" disabled={busy} onClick={()=>setRemoving(undefined)}>{t('cancel')}</button><button type="button" className="primary" disabled={busy} onClick={async()=>{const current=currentSession.current;if(current&&await commit(removeCookingIngredient(current,removing.id)))setRemoving(undefined)}}>{t('journalRemove')}</button></div></Modal>}{updateConfirm&&<Modal title={t("journalUpdateRecipe")} close={()=>{if(!busy)setUpdateConfirm(false)}} className="goal-editor-modal journal-update-confirm"><div className="modal-scroll"><p>{t("journalUpdateRecipeConfirm")}</p>{error&&<p role="alert">{error}</p>}</div><div className="form-actions"><button type="button" disabled={busy} onClick={()=>setUpdateConfirm(false)}>{t("cancel")}</button><button type="button" className="primary" disabled={busy} onClick={()=>void updateRecipe()}>{t("journalUpdateRecipe")}</button></div></Modal>}{resetConfirm&&<Modal title={t('journalResetPreparation')} close={()=>{if(!busy)setResetConfirm(false)}} className="goal-editor-modal journal-reset-confirm"><div className="modal-scroll"><p>{t('journalResetPreparationConfirm')}</p></div><div className="form-actions"><button type="button" disabled={busy} onClick={()=>setResetConfirm(false)}>{t('cancel')}</button><button type="button" className="primary" disabled={busy} onClick={()=>void resetPreparation(true)}>{t('journalResetPreparation')}</button></div></Modal>}{mealDraft&&<AddFood draft={mealDraft} recipes={recipes} pantry={pantry} close={cancelMeal} notice={notice}/>}{batchServings!==undefined&&<MakeBatchModal recipes={recipes} pantry={pantry} initialRecipe={batchRecipe??recipe} initialServings={batchServings} close={cancelBatch} notice={notice} onCommitted={()=>{void finishPreparation(close,'batch')}}/>}</>;
+ </Modal>{picking==='pantry'&&<IngredientPicker items={pantry} onFamily={replacement?chooseFamily:undefined} current={selectedFamily?.source==='family'?{kind:'family',id:selectedFamily.familyId}:replacingLine?{kind:'ingredient',id:replacingLine.ingredientId}:undefined} close={closePicker} onChooseStoredFood={()=>setPicking('batch')} onSelect={item=>chooseFood(userChoice(item))} onSelectBuiltIn={item=>chooseFood({kind:'built-in',item})}/>}{picking==='batch'&&<StoredFoodPicker close={closePicker} onSelect={batch=>void chooseLine(storedRecipeLine(batch))}/>}{removing&&<Modal title={t('journalRemoveTitle',{name:removing.name})} close={()=>{if(!busy)setRemoving(undefined)}} className="goal-editor-modal journal-remove-confirm"><div className="modal-scroll"><p>{t('journalRemoveHelp')}</p></div><div className="form-actions"><button type="button" disabled={busy} onClick={()=>setRemoving(undefined)}>{t('cancel')}</button><button type="button" className="primary" disabled={busy} onClick={async()=>{const current=currentSession.current;if(current&&await commit(removeCookingIngredient(current,removing.id)))setRemoving(undefined)}}>{t('journalRemove')}</button></div></Modal>}{updateConfirm&&<Modal title={t("journalUpdateRecipe")} close={()=>{if(!busy)setUpdateConfirm(false)}} className="goal-editor-modal journal-update-confirm"><div className="modal-scroll"><p>{t("journalUpdateRecipeConfirm")}</p>{error&&<p role="alert">{error}</p>}</div><div className="form-actions"><button type="button" disabled={busy} onClick={()=>setUpdateConfirm(false)}>{t("cancel")}</button><button type="button" className="primary" disabled={busy} onClick={()=>void updateRecipe()}>{t("journalUpdateRecipe")}</button></div></Modal>}{resetConfirm&&<Modal title={t('journalResetPreparation')} close={()=>{if(!busy)setResetConfirm(false)}} className="goal-editor-modal journal-reset-confirm"><div className="modal-scroll"><p>{t('journalResetPreparationConfirm')}</p></div><div className="form-actions"><button type="button" disabled={busy} onClick={()=>setResetConfirm(false)}>{t('cancel')}</button><button type="button" className="primary" disabled={busy} onClick={()=>void resetPreparation(true)}>{t('journalResetPreparation')}</button></div></Modal>}{mealDraft&&<AddFood draft={mealDraft} recipes={recipes} pantry={pantry} close={cancelMeal} notice={notice}/>}{batchServings!==undefined&&<MakeBatchModal recipes={recipes} pantry={pantry} frozenMembers={session&&frozenMembers(session)} initialRecipe={batchRecipe??recipe} initialServings={batchServings} close={cancelBatch} notice={notice} onCommitted={()=>{void finishPreparation(close,'batch')}}/>}</>;
 }

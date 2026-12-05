@@ -1,3 +1,4 @@
+import {requantifyLine} from './cooking-effective';
 import {unknownNutrition,type PantryItem,type RecipeLine,type TemplateLine} from './domain';
 import {personalNutrition,userChoice,type IngredientPreference} from './ingredient-preferences';
 import {recipeUnitFactors} from './recipe-draft-units';
@@ -28,11 +29,17 @@ export function livePantryLine(line:RecipeLine,item?:PantryItem,preference?:Ingr
  const nutrition=personalNutrition(choice,line.quantity,line.unit,preference);
  return {...line,name,nutrition,...(line.quantity===0?{zeroQuantityReference:{quantity:1,nutrition:personalNutrition(choice,1,line.unit,preference)}}:{})};
 }
-export function livePreparation(lines:RecipeLine[],pantry:PantryItem[],preferences:Record<string,IngredientPreference>,language?:string){
- const items=new Map(pantry.map(i=>[i.id,i]));
- return lines.map(line=>livePantryLine(line,items.get(line.ingredientId),preferences[line.ingredientId],language));
+function frozenMember(line:RecipeLine,frozen?:readonly RecipeLine[]){
+ return frozen?.find(l=>l.lineId===line.lineId&&l.ingredientId===line.ingredientId&&l.unit===line.unit);
 }
-export function needsUnitReview(lines:RecipeLine[],pantry:PantryItem[],preferences:Record<string,IngredientPreference>){
+export function livePreparation(lines:RecipeLine[],pantry:PantryItem[],preferences:Record<string,IngredientPreference>,language?:string,frozen?:readonly RecipeLine[]){
+ const items=new Map(pantry.map(i=>[i.id,i]));
+ return lines.map(line=>{
+  const snapshot=frozenMember(line,frozen);
+  return snapshot?{...requantifyLine(snapshot,line.quantity),groupId:line.groupId}:livePantryLine(line,items.get(line.ingredientId),preferences[line.ingredientId],language);
+ });
+}
+export function needsUnitReview(lines:RecipeLine[],pantry:PantryItem[],preferences:Record<string,IngredientPreference>,frozen?:readonly RecipeLine[]){
  const items=new Map(pantry.map(item=>[item.id,item]));
- return lines.some(line=>{const choice=exactChoice(line,items.get(line.ingredientId));return !!choice&&!recipeUnitFactors(choice,preferences[line.ingredientId]).has(line.unit)});
+ return lines.some(line=>{const choice=exactChoice(line,items.get(line.ingredientId));return !frozenMember(line,frozen)&&!!choice&&!recipeUnitFactors(choice,preferences[line.ingredientId]).has(line.unit)});
 }

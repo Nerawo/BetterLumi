@@ -184,8 +184,8 @@ export function RecipeEditor({
   const adjustYield=(delta:number)=>setYieldText(value=>String(Math.max(0.01,Number(value)+delta)));
   const [photo, setPhoto] = useState(item?.photo ?? "");
   const [reading, setReading] = useState(false);
-  const pendingFamilyUnit=lines.some(familyUnitNeedsReview);
-  const template=lines.filter(line=>!familyUnitNeedsReview(line)).map(templateLine);
+  const pendingFamilyUnit=lines.some(l=>familyUnitNeedsReview(l,familyCatalog));
+  const template=lines.filter(line=>!familyUnitNeedsReview(line,familyCatalog)).map(templateLine);
   const hasStockLines=template.some(line=>line.source==='batch');
   const stock=useLiveQuery(()=>hasStockLines?stockViews():[],[hasStockLines]);
   const preview=recipeNutritionRange(pendingFamilyUnit?[]:template,familyCatalog,i18n.language,1,stock);

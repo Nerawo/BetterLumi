@@ -20,7 +20,7 @@ it('uses current nutrition and restores two different concrete snapshots from th
  const before=await consume(id);await db.ingredients.update(item.id,{calories:55});const after=await consume(id);
  expect(before.nutrition.calories).toBe(60);expect(after.nutrition.calories).toBeCloseTo(55,12);
  expect(after.lines[0]).toMatchObject({ingredientId:item.id,quantity:100,unit:'g'});
- const backup=await exportAll();expect(backup.version).toBe(21);await restoreAll(JSON.parse(JSON.stringify(backup)));
+ const backup=await exportAll();expect(backup.version).toBe(23);await restoreAll(JSON.parse(JSON.stringify(backup)));
  expect(await store.meals.bulkGet([before.id,after.id])).toEqual([before,after]);
  expect(await store.batches.get(id)).toMatchObject({remainingQuantity:150,stock:{kind:'pantry-ingredient',ingredientId:item.id}});
  await store.saveMeal({operationId:stamp().id,mealId:before.id,batchId:id,date,category:'dinner',portion:{unit:'g',quantity:100},expectedRevision:before.revision});

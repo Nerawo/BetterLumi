@@ -29,7 +29,9 @@ it('round trips a pending Family checklist and requires a concrete product for d
  const fresh=await openCookingSession(r);
  const editing=setCookingQuantity({...fresh,checked:[line.lineId]},line.lineId,125,'g');
  await saveCookingSession(fresh,editing);
- await restoreAll(await exportAll());
+ expect(editing.version).toBe(4);
+ const legacy=await exportAll();
+ await restoreAll({...legacy,version:21});
  const restored=await openCookingSession(r);
  expect(restored).toEqual(editing);
  expect(()=>effectiveCookingRecipe(r,restored)).toThrow('familyUnavailable');
@@ -97,7 +99,7 @@ it('pins actual product, updates only the template quantity, restores the v4 slo
  expect(actual.lines[0].nutrition.calories).toBeCloseTo(59*1.255,12);
  const log={...stamp(),date:'2026-11-25',source:'recipe' as const,sourceId:r.id,category:'lunch',name:r.name,quantity:1,unit:'serving',lines:actual.lines,nutrition:actual.lines[0].nutrition,cookingNote:''};
  await foodLogs.put(log);await saveFamily({...f,inUseIds:[b.id]});
- const backup=await exportAll();expect(backup.version).toBe(21);
+ const backup=await exportAll();expect(backup.version).toBe(23);
  await restoreAll(JSON.parse(JSON.stringify(backup)));
  expect(await foodLogs.get(log.id)).toEqual(log);
  expect(await recipes.get(r.id)).toEqual(next.recipe);
@@ -140,7 +142,7 @@ it('round-trips shared members and resolves each recipe by its own Family ID and
  await saveFamilyRecipe(breakfastRecipe);
  const exact:Recipe={...r,...stamp(),lines:[{ingredientId:a.id,name:a.name,unit:'g',quantity:100,nutrition:{calories:59,protein:8,carbs:5,fat:3}}]};
  await saveFamilyRecipe(exact);
- const backup=await exportAll();expect(backup.version).toBe(21);
+ const backup=await exportAll();expect(backup.version).toBe(23);
  await restoreAll(JSON.parse(JSON.stringify(backup)));
  expect(await db.ingredientFamilies.get(f.id)).toMatchObject({memberIds:[a.id,b.id],inUseIds:[a.id]});
  expect(await db.ingredientFamilies.get(breakfast.id)).toMatchObject({memberIds:[a.id,egg.id],inUseIds:[egg.id]});
@@ -249,7 +251,7 @@ it('round-trips independent Family tags in Backup 18 and removes deleted assignm
  await saveFamily(f,[dairy,tag.id]);
  expect((await db.ingredients.get(a.id))?.tagIds).toBeUndefined();
  await db.ingredients.update(a.id,{tagIds:[tag.id]});
- const backup=await exportAll();expect(backup.version).toBe(21);
+ const backup=await exportAll();expect(backup.version).toBe(23);
  await restoreAll({...JSON.parse(JSON.stringify(backup)),version:18});expect(await read()).toEqual([dairy,tag.id]);
  const current=(await db.ingredientFamilies.get(f.id))!;
  await saveFamily({...current,inUseIds:[]});expect(await read()).toEqual([dairy,tag.id]);
@@ -257,4 +259,40 @@ it('round-trips independent Family tags in Backup 18 and removes deleted assignm
  expect((await db.ingredients.get(a.id))?.tagIds).toEqual([]);
  await softDelete(recipes,r.id);await deleteFamily((await db.ingredientFamilies.get(f.id))!);
  expect(await db.settings.get(familyTagPrefix+f.id)).toBeUndefined();
+});
+
+it('retains unresolved and resolved replacement identities across Backup 22 without rewriting the template',async()=>{
+ const {r,line,f,c,a}=await setup();
+ const product=familySnapshot(line,automaticMember(line,c)!,c,'en');
+ const template={...r,lines:[product]};
+ await recipes.put(template);
+ const original=await openCookingSession(template);
+ const pending=replaceCookingIngredient(original,line.lineId,line);
+ await saveCookingSession(original,pending);
+ expect(()=>effectiveCookingRecipe(template,pending)).toThrow('familyUnavailable');
+ await expect(deleteFamily(f)).rejects.toThrow('familyReferenced');
+ const backup=await exportAll();
+ await expect(restoreAll({...backup,version:21})).rejects.toThrow();
+ await restoreAll(JSON.parse(JSON.stringify({...backup,version:22})));
+ const reopened=await openCookingSession(template);
+ expect(reopened.ingredientChanges?.replacements?.[0].line).toEqual(line);
+ const resolved=replaceCookingIngredient(reopened,line.lineId,line,product);
+ await saveCookingSession(reopened,resolved);
+ await db.ingredients.update(a.id,{calories:999});
+ await restoreAll(JSON.parse(JSON.stringify(await exportAll())));
+ const restored=await openCookingSession(template);
+ expect(restored.version).toBe(5);
+ expect(effectiveCookingRecipe(template,restored).lines[0]).toMatchObject({ingredientId:a.id,quantity:100,nutrition:product.nutrition});
+ expect(restored.ingredientChanges?.replacements?.[0].line).toEqual(line);
+ expect(await recipes.get(template.id)).toEqual(template);
+ const damaged=await exportAll();
+ const setting=(damaged.tables.settings as {key:string;value:string}[]).find(row=>row.key==='cooking-session:v1:'+r.id)!;
+ const malformed=JSON.parse(setting.value);
+ malformed.ingredientChanges.replacements[0].line.familyId='missing-family';
+ setting.value=JSON.stringify(malformed);
+ await expect(restoreAll(damaged)).rejects.toThrow('Invalid cooking family reference');
+ expect(await openCookingSession(template)).toEqual(restored);
+ const invalid=structuredClone(restored);
+ invalid.ingredientChanges!.replacements![0].member!.lineId='other-slot';
+ await expect(saveCookingSession(restored,invalid)).rejects.toThrow();
 });

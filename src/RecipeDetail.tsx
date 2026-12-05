@@ -2,9 +2,9 @@ import {stockViews} from './stock-view';
 import {useLiveQuery} from 'dexie-react-hooks';
 import {recipeDisplayName,needsUnitReview} from './live-nutrition';
 import {useFamilies} from './FamilyUI';
-import {concreteRecipe} from './families';
+import {concreteRecipe,familyUnitLabel} from './families';
 import {recipeNutritionRange} from './recipe-nutrition-range';
-import {journalQuantity} from './journal-quantity';
+import {journalEditValue,journalQuantity} from './journal-quantity';
 import {JournalMethod} from './JournalMethod';
 import {JournalHeading} from './JournalHeading';
 import {CookingMode} from './CookingMode';
@@ -106,8 +106,8 @@ export function RecipeDetail({
                 <li key={i}>
                   <strong>{recipeDisplayName(l,catalog,i18n.language)}</strong>
                   <span>
-                    {journalQuantity(l)}{" "}
-                    {l.source==='batch'&&l.unit==='fraction'?'% '+t('storageReference'):l.unit === "g" ? t("gramsUnit") : l.unit === "serving" ? t("servingUnit") : l.source==="family"?l.unit:householdUnitLabel(l.ingredientId,l.unit,i18n.language,preferences[l.ingredientId]?.units)}
+                    {l.source==='family'?journalEditValue(l.quantity):journalQuantity(l)}{" "}
+                    {l.source==='batch'&&l.unit==='fraction'?'% '+t('storageReference'):l.unit === "g" ? t("gramsUnit") : l.unit === "serving" ? t("servingUnit") : l.source==="family"?familyUnitLabel(l,l.unit,catalog,i18n.language):householdUnitLabel(l.ingredientId,l.unit,i18n.language,preferences[l.ingredientId]?.units)}
                   </span>
                 </li>
               ))}</Fragment>)}

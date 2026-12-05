@@ -146,7 +146,7 @@ test("compact cover keeps real progress above the fold and four updated mobile s
   );
   await page.screenshot({ path: output + "精修-Pantry-手机.png" });
   await page.goto("/more");
-  await expect(page.locator(".settings-row")).toHaveCount(8);
+  await expect(page.locator(".settings-row")).toHaveCount(9);
   await page.screenshot({ path: output + "精修-More-手机.png" });
   await page.goto("/recipes/" + recipe);
   const modal = page.locator(".recipe-detail-modal");

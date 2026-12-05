@@ -6,14 +6,14 @@ export interface DraftUnits {
   name:string;
   value:string;
   label:string;
-  options:{value:string;label:string}[];
+  options:{value:string;label:string;disabled?:boolean}[];
   fixed:boolean;
   disabled?:boolean;
   accessibleLabel?:string;
   change:(unit:string)=>void;
 }
 
-export function DraftUnitPicker({units,open,setOpen,triggerContent,matchColumn=false}:{units:DraftUnits;open:boolean;setOpen:(value:boolean)=>void;triggerContent?:ReactNode;matchColumn?:boolean}){
+export function DraftUnitPicker({units,open,setOpen,triggerContent,matchColumn=false,withinDialog=false}:{units:DraftUnits;open:boolean;setOpen:(value:boolean)=>void;triggerContent?:ReactNode;matchColumn?:boolean;withinDialog?:boolean}){
   const {t}=useTranslation();
   const trigger=useRef<HTMLButtonElement>(null),menu=useRef<HTMLDivElement>(null);
   const id=useId();
@@ -35,9 +35,10 @@ export function DraftUnitPicker({units,open,setOpen,triggerContent,matchColumn=f
     }
     const place=()=>{
       const a=anchor.getBoundingClientRect(),m=modal.getBoundingClientRect(),body=scroller.getBoundingClientRect();
-      const top=Math.max(body.top,viewport?.offsetTop??0)+3;
-      const bottom=Math.min(body.bottom,(viewport?.offsetTop??0)+(viewport?.height??innerHeight))-3;
-      if(a.bottom<top||a.top>bottom){setOpen(false);return}
+      const bounds=withinDialog?m:body;
+      const top=Math.max(bounds.top,viewport?.offsetTop??0)+3;
+      const bottom=Math.min(bounds.bottom,(viewport?.offsetTop??0)+(viewport?.height??innerHeight))-3;
+      if(a.bottom<Math.max(top,body.top)||a.top>Math.min(bottom,body.bottom)){setOpen(false);return}
       const left=Math.max(body.left,viewport?.offsetLeft??0)+4;
       const right=Math.min(body.right,(viewport?.offsetLeft??0)+(viewport?.width??innerWidth))-4;
       if(matchColumn)popup.style.width=a.width+'px';
@@ -51,7 +52,7 @@ export function DraftUnitPicker({units,open,setOpen,triggerContent,matchColumn=f
       setPlaced(true);
     };
     place();
-    popup.querySelector<HTMLElement>('[aria-checked=true]')?.focus({preventScroll:true});
+    (popup.querySelector<HTMLElement>('[aria-checked=true]')??popup.querySelector<HTMLElement>('button:not(:disabled)'))?.focus({preventScroll:true});
     const outside=(e:PointerEvent)=>{
       if(!popup.contains(e.target as Node)&&!anchor.contains(e.target as Node))setOpen(false);
     };
@@ -67,7 +68,7 @@ export function DraftUnitPicker({units,open,setOpen,triggerContent,matchColumn=f
       viewport?.removeEventListener('resize',place);
       viewport?.removeEventListener('scroll',place);
     };
-  },[open,setOpen,units.fixed,matchColumn]);
+  },[open,setOpen,units.fixed,matchColumn,withinDialog]);
   const dialog=trigger.current?.closest('dialog');
   if(units.fixed)return <span className="draft-unit-text" data-unit={units.value}>{units.label}</span>;
   return <><button ref={trigger} type="button" className="draft-unit-trigger" data-unit={units.value} aria-label={units.accessibleLabel??(t('draftChangeUnit')+' '+units.name)}
@@ -77,7 +78,7 @@ export function DraftUnitPicker({units,open,setOpen,triggerContent,matchColumn=f
       style={{opacity:placed?1:0}} onKeyDown={e=>{
         if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close(true);return}
         if(e.key==='Tab'){close(true);return}
-        const buttons=Array.from(e.currentTarget.querySelectorAll('button'));
+        const buttons=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
         const index=buttons.indexOf(document.activeElement as HTMLButtonElement);
         const count=buttons.length;
         const next=({
@@ -86,7 +87,7 @@ export function DraftUnitPicker({units,open,setOpen,triggerContent,matchColumn=f
         } as Record<string,number>)[e.key];
         if(next!==undefined){e.preventDefault();buttons[next].focus()}
       }}>
-      {units.options.map(o=><button key={o.value} data-unit={o.value} type="button" role="menuitemradio" aria-checked={o.value===units.value}
+      {units.options.map(o=><button key={o.value} data-unit={o.value} type="button" role="menuitemradio" disabled={o.disabled} aria-checked={o.value===units.value}
         tabIndex={o.value===units.value?0:-1} onClick={()=>{units.change(o.value);close(true)}}>
         {o.label}
       </button>)}

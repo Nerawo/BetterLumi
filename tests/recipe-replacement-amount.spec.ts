@@ -6,7 +6,7 @@ for(const [from,to,unit,quantity] of [
  ['food','family','mL',120],['food','family','g',75],
  ['family','food','mL',120],['family','food','g',75],
  ['food','food','mL',120],['family','family','mL',120],
- ['food','family','piece',2],['food','incompatible','mL',120],
+ ['food','family','piece',2],['food','family','retired-unit',2],['food','incompatible','mL',120],
 ] as const){
  test(`replace ${from} with ${to} preserving ${quantity} ${unit}`,async({page})=>{
   test.setTimeout(120000);
@@ -46,14 +46,14 @@ for(const [from,to,unit,quantity] of [
   const amount=row.locator('.draft-amount input'),measure=row.locator('.draft-amount [data-unit]').first();
   await expect(amount).toHaveValue(String(quantity));await expect(measure).toHaveAttribute('data-unit',unit);
   const save=editor.locator('.recipe-editor-footer .primary');
-  if(unit==='piece'){
+  if(unit==='retired-unit'){
    await expect(row.locator('.draft-unit-warning')).toBeVisible();await expect(save).toBeDisabled();
    expect(await saved()).toEqual(original);
    await measure.tap();await editor.getByRole('menuitemradio').filter({hasText:/克|^g$/}).tap();
    await expect(amount).toHaveValue(String(quantity));await expect(save).toBeEnabled();return;
   }
   if(to==='incompatible')await expect(row.locator('.draft-unit-warning')).toBeVisible();
-  else await expect(editor.locator('.recipe-nutrition-value').first()).toContainText(String(quantity*0.8));
+  else await expect(editor.locator('.recipe-nutrition-value').first()).toContainText(String(quantity*(unit==='piece'?10:1)*0.8));
   await save.tap();await expect(editor).toHaveCount(0);
   expect(await saved()).toMatchObject({lineId:'stable',groupId:'group',quantity,unit,...(to==='family'?{source:'family',familyId:'Target family'}:{ingredientId:'Replacement'})});
   await open();await expect(amount).toHaveValue(String(quantity));await expect(measure).toHaveAttribute('data-unit',unit);
@@ -61,7 +61,7 @@ for(const [from,to,unit,quantity] of [
   if(to!=='incompatible'){
    await card.locator('a').first().tap();await page.locator('.start-cooking').tap();
    const cooking=page.locator('.journal-check-row');
-   await expect(cooking.locator('.journal-quantity-trigger')).toHaveText(String(quantity));
+   await expect(cooking.locator('.journal-quantity-trigger')).toHaveText(String(unit==='piece'?quantity*10:quantity));
    await expect(cooking.locator('.cooking-unit-choice')).toHaveText(unit==='mL'?'mL':/克|^g$/);
   }
  });

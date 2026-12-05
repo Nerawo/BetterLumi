@@ -1,3 +1,4 @@
+import {RecipeReplacementDialog} from './RecipeReplacementDialog';
 import {familyTagPrefix,readFamilyTags} from './family-tags';
 import {IngredientPicker} from './IngredientPicker';
 import {JournalHeading} from './JournalHeading';
@@ -8,7 +9,8 @@ import {useTranslation} from 'react-i18next';
 import {useLiveQuery} from 'dexie-react-hooks';
 import {Plus,ChevronRight,ChevronDown,MoreHorizontal,CircleMinus} from 'lucide-react';
 import {db,stamp,type IngredientFamily} from './db';
-import type {PantryItem} from './domain';
+import {findRecipeMatches,type AuditMatch} from './family-recipe-replacement';
+import {recipes,type PantryItem} from './domain';
 import type {FoodChoice} from './reference-library';
 import {ingredientPreferencePrefix,ingredientPreferenceRows} from './ingredient-preferences';
 import {familyCatalog,familyMembers,saveFamily,deleteFamily,memberName,type FamilyCatalog} from './families';
@@ -31,6 +33,7 @@ export function FamilyEditor({family,catalog,items,close,initialTags=[]}:{initia
  const [tagIds,setTagIds]=useState(initialTags);
  const [draft,setDraft]=useState<IngredientFamily>(()=>family??{...stamp(),name:'',alternateName:'',memberIds:[],inUseIds:[]});
  const [adding,setAdding]=useState(false),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+ const [matches,setMatches]=useState<AuditMatch[]>([]);
  const saving=useRef(false);
  const pickerEntry=useId();
  const returning=useRef(false);
@@ -57,10 +60,15 @@ export function FamilyEditor({family,catalog,items,close,initialTags=[]}:{initia
  async function submit(){
   if(saving.current)return;
   saving.current=true;setBusy(true);setError('');
-  try{await saveFamily(draft,tagIds);close()}
+  try{
+   const added=await saveFamily(draft,tagIds);
+   const found=added.length?findRecipeMatches(await recipes.toArray(),draft,added,{...catalog,families:[draft]}):[];
+   if(found.length)setMatches(found);else close();
+  }
   catch(e){setError(t(e instanceof Error?e.message:'failedMessage'))}
   finally{saving.current=false;setBusy(false)}
  }
+ if(matches.length)return <RecipeReplacementDialog matches={matches} catalog={catalog} familyName={draft.name} close={close}/>;
  return <>
   <Modal title={t('familyTitle')} close={busy?()=>{}:close} className="family-editor ingredient-journal recipe-editor-modal journal-recipe-editor">
    <form className="recipe-editor-form" onSubmit={event=>{event.preventDefault();void submit()}}>

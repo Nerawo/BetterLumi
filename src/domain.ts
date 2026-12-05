@@ -2,7 +2,7 @@ import {reconcileFamilyTags} from './family-tags';
 import {validateFamilies,validFamilyLine} from './family-contract';
 import {validZeroReference} from './line-nutrition';
 import {storageTables, validateStorageBackup, type FoodBatch, type StorageTransaction, type StorageConsumption, type RecipeAllocation, type HistoricalAllocationBasis} from "./food-storage-model";
-export const BACKUP_VERSION = 21;
+export const BACKUP_VERSION = 23;
 import {validateJournalBackup,COOKING_PREFIX,type IngredientGroup} from './cooking-journal';
 import {validMeasuredAt} from './weight-time';
 import {normalizeIngredientNutrition} from './ingredient-nutrition';
@@ -53,7 +53,7 @@ export interface RecipeLine {
   zeroQuantityReference?: {quantity:number;nutrition:Nutrition};
 }
 export interface FamilyLine {
-  source:"family";familyId:string;lineId:string;groupId?:string;name:string;quantity:number;unit:"g"|"mL";
+  source:"family";familyId:string;referenceIngredientId?:string;lineId:string;groupId?:string;name:string;quantity:number;unit:string;
   ingredientId?:never;nutrition?:never;zeroQuantityReference?:never;sourceBatchId?:never;quantityBasis?:never;
 }
 export type TemplateLine=RecipeLine|FamilyLine;
@@ -202,7 +202,7 @@ export async function exportAll() {
   for(const name of ['recipeCards','foodLogs'])for(const row of tables[name] as {lines:RecipeLine[]}[])if(row.lines.some(l=>l.quantity===0||l.zeroQuantityReference!==undefined)&&!validLines(row.lines,name==="recipeCards"))throw Error('Invalid zero ingredient snapshot');
   if((tables.foodLogs as FoodLog[]).some(m=>m.lines.some(l=>!validLines([l]))))throw Error("Invalid concrete meal snapshot");
   validateFamilies(tables.ingredientFamilies as import("./db").IngredientFamily[],tables.ingredients as PantryItem[],tables.recipeCards as Recipe[]);
-  validateJournalBackup(tables);
+  validateJournalBackup(tables,BACKUP_VERSION);
   const temporarySources=(tables.settings as {key:string;value:string}[]).some(row=>row.key.startsWith(COOKING_PREFIX)&&JSON.parse(row.value).ingredientChanges?.addedLines?.some((a:{line:RecipeLine})=>a.line.source==='batch'));
   if((tables.foodBatches as FoodBatch[]).some(b=>b.stock||b.mode==='servings')||(tables.inventoryTransactions as StorageTransaction[]).some(t=>t.kind==='create'&&t.movements.some(m=>m.batchId===t.targetBatchId&&m.mode==='ratio'))||temporarySources||(tables.recipeCards as Recipe[]).some(r=>r.lines.some(l=>l.source==='batch'))||(tables.foodLogs as FoodLog[]).some(m=>m.historicalAllocationBases!==undefined||m.recipeAllocations!==undefined||m.lines.some(l=>l.quantity===0))||(tables.foodBatches as {ingredients:RecipeLine[]}[]).some(b=>b.ingredients.some(l=>l.quantity===0||l.zeroQuantityReference!==undefined)))validateStorageBackup(tables);
   return {
@@ -216,11 +216,12 @@ export async function restoreAll(data: unknown) {
   const x = structuredClone(data) as any;
   if (
     x?.app !== "BetterLumi" ||
-    ![2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, BACKUP_VERSION].includes(x.version) ||
+    ![2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, BACKUP_VERSION].includes(x.version) ||
     !x.tables ||
     typeof x.tables !== "object"
   )
     throw Error("Invalid backup");
+  if(x.version<23&&x.tables.recipeCards?.some((r:Recipe)=>r.lines?.some(l=>l.source==='family'&&(l.referenceIngredientId!==undefined||!['g','mL'].includes(l.unit)))))throw Error('Family unit requires Backup 23');
   if(x.version<21 && (x.tables.foodBatches?.some((b:FoodBatch)=>b.mode==='servings'||b.totalServings!==undefined) || x.tables.inventoryTransactions?.some((t:StorageTransaction)=>t.kind==='repartition'||t.movements?.some(m=>m.mode==='servings')))) throw Error('Serving inventory requires Backup 21');
   if(x.version<20&&x.tables.foodLogs?.some((m:FoodLog)=>m.historicalAllocationBases!==undefined))throw Error("Historical allocation basis requires Backup 20");
   if(x.version<18&&x.tables.foodBatches?.some((b: {stock?:unknown})=>b.stock!==undefined))throw Error('Pantry stock requires Backup 18');
