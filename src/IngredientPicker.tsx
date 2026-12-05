@@ -1,6 +1,7 @@
 import {useFamilies} from './FamilyUI';
 import {defaultFamilyUnit,familyMembers} from './families';
 import type {IngredientFamily} from './db';
+import type {MemberCreationOrigin} from './ingredient-family-membership';
 import {PantryEditor} from './Pantry';
 import {useIngredientPreferences} from './useIngredientPreferences';
 import {createPortal} from 'react-dom';
@@ -18,10 +19,11 @@ import type {PantryItem} from './domain';
 import {pantryListNutrition} from './pantry-foods';
 import {round} from './domain';
 type PickerSelection =
- | {memberSelection:{excluded:ReadonlySet<string>;add:(ids:string[])=>void};onSelect?:never;onSelectBuiltIn?:never}
+ | {memberSelection:{origin:MemberCreationOrigin;created:(id:string)=>void;excluded:ReadonlySet<string>;add:(ids:string[])=>void};onSelect?:never;onSelectBuiltIn?:never}
  | {memberSelection?:never;onSelect:(item:PantryItem)=>void;onSelectBuiltIn?:(item:BuiltInFood)=>void};
 export function IngredientPicker({items,current,memberSelection,onSelect,onSelectBuiltIn,close,onChooseStoredFood,onFamily}:PickerSelection & {current?:{kind:'family'|'ingredient';id:string};onFamily?:(family:IngredientFamily,unit:string)=>void;items:PantryItem[];close:()=>void;onChooseStoredFood?:()=>void}){
  const [selected,setSelected]=useState<string[]>([]);
+ const [created,setCreated]=useState<string[]>([]);
  const [creating,setCreating]=useState(false),[message,setMessage]=useState('');
  const resultScroll=useRef(0);
  const preferences=useIngredientPreferences();
@@ -44,12 +46,12 @@ export function IngredientPicker({items,current,memberSelection,onSelect,onSelec
    if(familyNameMatches(family)||matchIds.has(member.item.id))candidates.set(member.item.id,member);
   }
  }
- const results=[...candidates.values()].filter(choice=>!memberSelection?.excluded.has(choice.item.id)&&!preferences[choice.item.id]?.archived&&(choice.kind==='user'||!!memberSelection||!!onSelectBuiltIn));
- if(creating)return createPortal(<PantryEditor item={null} statusMessage={message} initialName={search.trim()} notice={setMessage} onCreated={onSelect} close={()=>setCreating(false)}/>,document.body);
+ const results=[...candidates.values()].filter(choice=>(!memberSelection?.excluded.has(choice.item.id)||created.includes(choice.item.id))&&!preferences[choice.item.id]?.archived&&(choice.kind==='user'||!!memberSelection||!!onSelectBuiltIn));
+ if(creating)return createPortal(<PantryEditor item={null} statusMessage={message} initialName={search.trim()} notice={setMessage} origin={memberSelection?.origin} onCreated={memberSelection?item=>{memberSelection.created(item.id);setCreated(ids=>[...ids,item.id]);setSelected(ids=>[...ids,item.id]);setSearch('');setTag('')}:onSelect} close={()=>setCreating(false)}/>,document.body);
  return createPortal(<Modal title={t(memberSelection?'familyAddMember':'ingredientPickerTitle')} close={close} className={'ingredient-picker-modal'+(memberSelection?' family-member-picker':'')}>
   <div className="ingredient-picker-search" onKeyDown={event=>{if(event.key==='Enter')event.preventDefault()}}><label className="search"><Search size={17}/><span className="sr-only">{t('ingredientPickerSearch')}</span><input type="search" value={search} placeholder={t('ingredientPickerSearch')} onChange={event=>setSearch(event.target.value)}/></label></div>
   {message&&<p role="alert">{message}</p>}
-  {!memberSelection&&<button type="button" className="text-link ingredient-create-trigger" style={{minHeight:44,marginInline:16,textAlign:"start"}} onClick={()=>{setMessage('');setCreating(true)}}>+ {t("inlineNewIngredient")}</button>}
+  <button type="button" className="text-link ingredient-create-trigger" style={{minHeight:44,marginInline:16,textAlign:"start"}} onClick={()=>{setMessage('');setCreating(true)}}>+ {t("inlineNewIngredient")}</button>
   {onChooseStoredFood&&<button type="button" className="text-link ingredient-stored-trigger" style={{minHeight:44,marginInline:16,textAlign:'start'}} onClick={onChooseStoredFood}>{t('storageAddBatch')}</button>}
   <IngredientTagNavigation items={tags} active={activeTag} onChange={setTag}/>
   <div className="ingredient-picker-results" ref={node=>{if(node)node.scrollTop=resultScroll.current}} onScroll={event=>{resultScroll.current=event.currentTarget.scrollTop}} role="list" aria-label={t('ingredientPickerResults')}>
@@ -66,7 +68,7 @@ export function IngredientPicker({items,current,memberSelection,onSelect,onSelec
       return n==null?[]:[t(key)+' '+round(n)+' g'];
      });
      return <button type="button" key={choice.item.id} data-member-option={choice.item.id} className="ingredient-picker-result member-option"
-      aria-pressed={selected.includes(choice.item.id)} onClick={()=>setSelected(ids=>ids.includes(choice.item.id)?ids.filter(id=>id!==choice.item.id):[...ids,choice.item.id])}>
+      disabled={created.includes(choice.item.id)} aria-pressed={selected.includes(choice.item.id)} onClick={()=>setSelected(ids=>ids.includes(choice.item.id)?ids.filter(id=>id!==choice.item.id):[...ids,choice.item.id])}>
       <strong>{name}</strong><small className="member-option-energy">{calories==null?'—':Math.round(calories)} kcal / {basis}</small><span aria-hidden="true" className="member-select-mark">{selected.includes(choice.item.id)&&<Check size={12}/>}</span>
       <small>{meta}</small>{macros.length>0&&<small>{macros.join(' · ')}</small>}
      </button>;

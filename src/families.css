@@ -226,3 +226,11 @@
 .family-audit-relation .draft-unit-trigger svg { flex: none; }
 .family-audit-line .family-replace-review { grid-column: 2 / -1; text-align: start; padding-bottom: 5px; }
 .family-replace-modal .draft-unit-menu button { min-height: 44px; overflow-wrap: anywhere; white-space: normal; }
+
+.ingredient-membership-field{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:2px .6rem;margin-bottom:4px;font-size:.85rem}
+.ingredient-membership-field .join-family{justify-self:start;min-height:28px;margin:0;padding:0 .25rem;font:inherit}
+.ingredient-membership-chips{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:2px .6rem;min-width:0}
+.ingredient-membership-chips>*{min-height:24px;max-width:100%;overflow-wrap:anywhere;background:transparent;border:0;padding:2px .25rem;color:inherit;font:inherit}
+.ingredient-family-picker .search{margin:.5rem 1rem}
+.ingredient-family-picker .family-membership-option{display:flex;align-items:center;justify-content:flex-start;gap:.7rem;min-height:44px;overflow-wrap:anywhere}
+.ingredient-family-picker .family-membership-option input{width:auto;flex:none}

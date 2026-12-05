@@ -92,7 +92,7 @@ export function FamilyEditor({family,catalog,items,close,initialTags=[]}:{initia
       })}
      </section>
      {family&&<div className="family-delete-section">
-      <button type="button" className="text-link family-delete" disabled={busy} onClick={()=>void confirmDelete('family',family.name,async()=>{await deleteFamily(family);close()})}>{t('familyDelete')}</button>
+      <button type="button" className="text-link family-delete" disabled={busy} onClick={()=>void confirmDelete('family',family.name,async()=>{await deleteFamily({...family,revision:draft.revision});close()})}>{t('familyDelete')}</button>
      </div>}
      {error&&<p role="alert">{error}</p>}
     </div>
@@ -102,7 +102,7 @@ export function FamilyEditor({family,catalog,items,close,initialTags=[]}:{initia
     </div>
    </form>
   </Modal>
- {adding&&<IngredientPicker items={items} memberSelection={{excluded:new Set(draft.memberIds),add:addMembers}}
+ {adding&&<IngredientPicker items={items} memberSelection={{origin:{family:draft,persisted:!!family},created:id=>setDraft(current=>({...current,revision:family?current.revision+1:current.revision,memberIds:[...current.memberIds,id]})),excluded:new Set(draft.memberIds),add:addMembers}}
    close={closePicker}/>}
  </>;
 }

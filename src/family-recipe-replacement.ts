@@ -19,7 +19,7 @@ function canReplace(slot:FamilyLine,catalog:FamilyCatalog){
 export interface AuditMatch extends RecipeMatch {
  destinations:{id:string;name:string;allowed:boolean}[];
 }
-function discover(cards:Recipe[], memberships:Map<string,IngredientFamily[]>,catalog:FamilyCatalog):AuditMatch[]{
+export function discoverRecipeMatches(cards:Recipe[], memberships:Map<string,IngredientFamily[]>,catalog:FamilyCatalog):AuditMatch[]{
  return cards.filter(recipe=>!recipe.deletedAt).flatMap(recipe=>recipe.lines.flatMap((line,index)=>{
   if(line.source==='family'||line.source==='batch')return [];
   const families=memberships.get(line.ingredientId);
@@ -31,7 +31,7 @@ function discover(cards:Recipe[], memberships:Map<string,IngredientFamily[]>,cat
  }));
 }
 export function findRecipeMatches(cards:Recipe[],family:IngredientFamily,added:string[],catalog:FamilyCatalog){
- return discover(cards,new Map(added.map(id=>[id,[family]])),catalog);
+ return discoverRecipeMatches(cards,new Map(added.map(id=>[id,[family]])),catalog);
 }
 export async function scanRecipeReferences(){
  return db.transaction('r',recipes,db.ingredientFamilies,db.ingredients,db.settings,async()=>{
@@ -43,7 +43,7 @@ export async function scanRecipeReferences(){
    const list=memberships.get(id);
    if(list)list.push(family);else memberships.set(id,[family]);
   }
-  return {catalog,matches:discover(cards,memberships,catalog)};
+  return {catalog,matches:discoverRecipeMatches(cards,memberships,catalog)};
  });
 }
 export function replaceRecipeMatches(familyId:string,selected:RecipeMatch[]){

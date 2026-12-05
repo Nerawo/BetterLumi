@@ -1,6 +1,11 @@
 import {JournalServingUnits,asConversion,type UnitDraft} from './JournalServingUnits';
 import {PantryRowContent} from './PantryRowContent';
 import {FamilyEditor,PantryFamilyRow,useFamilies} from './FamilyUI';
+import {IngredientFamilyPicker} from './IngredientFamilyPicker';
+import {useLiveQuery} from 'dexie-react-hooks';
+import {RecipeReplacementDialog} from './RecipeReplacementDialog';
+import {applyIngredientMemberships,ingredientReplacementOffer,type MemberCreationOrigin} from './ingredient-family-membership';
+import {recipes} from './domain';
 import {familyMembers} from './families';
 import type {IngredientFamily} from './db';
 import {useEffect,useRef} from 'react';
@@ -165,6 +170,7 @@ export function PantryEditor({
   preference,
   statusMessage="",
   initialName="",
+  origin,
   onCreated,
   close,
   notice,
@@ -173,11 +179,19 @@ export function PantryEditor({
   preference?:IngredientPreference;
   statusMessage?:string;
   initialName?:string;
+  origin?:MemberCreationOrigin;
   onCreated?:(item:PantryItem)=>void;
   close: () => void;
   notice: Notice;
 }) {
   const { t } = useTranslation();
+  const storedFamilies=useLiveQuery(()=>db.ingredientFamilies.toArray(),[]);
+  const families=(storedFamilies??[]).filter(f=>!f.deletedAt&&f.id!==origin?.family.id);
+  if(origin)families.unshift(origin.family);
+  const [membershipChanges,setMembershipChanges]=useState(()=>new Map<string,boolean>(origin?[[origin.family.id,true]]:[]));
+  const selectedFamilies=families.filter(f=>membershipChanges.get(f.id)??(!!item&&f.memberIds.includes(item.id)));
+  const [choosingFamilies,setChoosingFamilies]=useState(false);
+  const [offer,setOffer]=useState<Awaited<ReturnType<typeof ingredientReplacementOffer>>>();
   const [draftName,setDraftName]=useState(item?.name??initialName);
   const [aliases,setAliases]=useState(item?ingredientAliases(item).join("、"):"");
   const [brand,setBrand]=useState(item?.brand??"");
@@ -246,12 +260,15 @@ export function PantryEditor({
       };
       const settings={version:1 as const,units,preferred:selectedUnit,archived:preference?.archived??false};
       if(!validIngredientPreference(userChoice(row),settings)){notice(t('unitInvalid'));return}
-      await db.transaction('rw',[db.settings,db.ingredients,db.ingredientFamilies,db.table('ingredientTags')],async()=>{
+      const followUp=await db.transaction('rw',[recipes,db.settings,db.ingredients,db.ingredientFamilies,db.table('ingredientTags')],async()=>{
         const saved=parseIngredientPreference((await db.settings.get(ingredientPreferencePrefix+row.id))?.value);
         if(JSON.stringify(saved)!==JSON.stringify(openingPreference??null))throw Error('Ingredient preference changed');
         await putTaggedIngredient(row);
         if(saved||units.length||selectedUnit!==(basis==='serving'?'serving':baseUnit))await saveIngredientPreference(userChoice(row),settings);
+        const added=await applyIngredientMemberships(row.id,membershipChanges,origin);
+        if(item)return ingredientReplacementOffer(row.id,added);
       });
+      if(followUp){setOffer(followUp);notice(t('savedMessage'));return}
       // Keep the disabled creation dialog over the editor during a double-tap sequence.
       if(!item&&onCreated){await new Promise(resolve=>setTimeout(resolve,350));onCreated(row)}
       close();
@@ -274,6 +291,10 @@ export function PantryEditor({
     }
     setNutrition({...nutrition,[key]:value});
   };
+  if(offer)return <RecipeReplacementDialog {...offer} membershipSave close={close}/>;
+  if(choosingFamilies)return <IngredientFamilyPicker families={families} selected={selectedFamilies.map(f=>f.id)} locked={origin?.family.id} close={()=>setChoosingFamilies(false)} confirm={changes=>{
+    setMembershipChanges(previous=>new Map([...previous,...changes]));setChoosingFamilies(false);
+  }}/>;
   return (
     <Modal title={t(item?"pantryEditTitle":"newItem")} close={close} className="pantry-editor-modal ingredient-journal">
       <form onSubmit={submit}>
@@ -285,6 +306,12 @@ export function PantryEditor({
             <div className="ingredient-secondary-fields">
               <JournalTextField name="nameZh" label={t("pantryAliases")} value={aliases} onChange={setAliases} placeholder={'＋ '+t('add')} showPencil={false}/>
               <JournalTextField name="brand" label={t("pantryBrand")} value={brand} onChange={setBrand} placeholder={'＋ '+t('add')} showPencil={false}/>
+            </div>
+            <div className="ingredient-membership-field"><span>{t('ingredientFamiliesOptional')}</span>
+              <button type="button" className="text-link join-family" disabled={!storedFamilies} onClick={()=>setChoosingFamilies(true)}>＋ {t('ingredientJoinFamily')}</button>
+              {selectedFamilies.length>0&&<div className="ingredient-membership-chips">
+                {selectedFamilies.map(f=>origin?.family.id===f.id?<span key={f.id}>{f.name||t('familyTitle')}</span>:<button type="button" key={f.id} aria-label={t('familyRemoveMember')+' · '+f.name} onClick={()=>setMembershipChanges(new Map(membershipChanges).set(f.id,false))}>{f.name} ×</button>)}
+              </div>}
             </div>
             <IngredientTagAssignment value={tagIds} onChange={setTagIds}/>
           </section>

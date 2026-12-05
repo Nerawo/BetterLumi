@@ -21,8 +21,8 @@ function DestinationMenu({match,value,disabled,onChoose}:{match:AuditMatch;value
  }} triggerContent={<><span>{label}</span><ChevronDown size={13} aria-hidden="true"/></>}/>;
 }
 
-export function RecipeReplacementDialog({matches,catalog,familyName,close}:{
- matches:AuditMatch[];catalog:FamilyCatalog;familyName?:string;close:()=>void
+export function RecipeReplacementDialog({matches,catalog,familyName,membershipSave=false,close}:{
+ matches:AuditMatch[];catalog:FamilyCatalog;familyName?:string;membershipSave?:boolean;close:()=>void
 }){
  const {t,i18n}=useTranslation();
  const global=familyName===undefined;
@@ -67,7 +67,7 @@ export function RecipeReplacementDialog({matches,catalog,familyName,close}:{
   </label></div>;
 
  }
-  return <Modal title={t(global?'familyAuditTitle':'familyReplaceTitle')} close={busy?()=>{}:close} className="recipe-editor-modal journal-recipe-editor family-replace-modal">
+  return <Modal title={t(global&&!membershipSave?'familyAuditTitle':'familyReplaceTitle')} close={busy?()=>{}:close} className="recipe-editor-modal journal-recipe-editor family-replace-modal">
    <div className="family-replace-intro">
     <p>{global?t('familyAuditDescription'):t('familyReplaceDescription',{family:familyName})}</p>
     <p className="family-replace-note">{t('familyReplaceNote')}</p>
@@ -91,7 +91,7 @@ export function RecipeReplacementDialog({matches,catalog,familyName,close}:{
     <button disabled={busy} onClick={close}>{t(global?'cancel':'familyReplaceLater')}</button>
     <button className="primary" disabled={busy||!selected.length} onClick={async()=>{
      if(saving.current)return;saving.current=true;setBusy(true);
-     try{await replaceSelectedReferences(selectedMatches.map(match=>({match,familyId:destination(match)!.id,requiresUniqueFamily:global&&match.destinations.length===1})));close()}catch(e){setError(t(e instanceof Error?e.message:'failedMessage'))}finally{saving.current=false;setBusy(false)}
+     try{await replaceSelectedReferences(selectedMatches.map(match=>({match,familyId:destination(match)!.id,requiresUniqueFamily:global&&!membershipSave&&match.destinations.length===1})));close()}catch(e){setError(t(e instanceof Error?e.message:'failedMessage'))}finally{saving.current=false;setBusy(false)}
     }}>{global?t('familyAuditReplace',{count:selected.length}):t('familyReplaceSelected',{count:recipeCount})}</button>
    </div>
   </Modal>;
