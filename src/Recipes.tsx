@@ -1,3 +1,5 @@
+import {DirectoryObjectRow} from './DirectoryObjectRow';
+import {recipeDraft,type RecipeDraft} from './recipe-copy';
 import {JournalTextField} from './JournalTextField';
 import {DraftMethod} from './RecipeDraftJournal';
 import {JournalHeading} from './JournalHeading';
@@ -50,7 +52,6 @@ import {
 import {
   Modal,
   Empty,
-  Actions,
   changed,
   type Notice,
 } from "./ui";
@@ -65,7 +66,7 @@ export function Recipes({
 }) {
   const { t,i18n } = useTranslation();
   const [view,setView]=useState<'recipes'|'storage'>('recipes');
-  const [editing, setEditing] = useState<Recipe | null | undefined>();
+  const [creating,setCreating]=useState<RecipeDraft|null>();
   const [search, setSearch] = useState("");
   const [sort,setSort]=useState<PantrySort>('name-asc');
   const [tab, setTab] = useState("");
@@ -100,16 +101,18 @@ export function Recipes({
       </div>
       <CollectionNavigation items={categoryItems} active={categoryItems.some(c=>c.id===tab)?tab:''} onChange={setTab} label={t('recipeCategory')} allLabel={t('allCategories')} manageLabel={t('manageCategories')} manage={()=>setManage(true)} managementRef={categoryManagerTrigger}/>
       <DirectoryListHeader count={t('recipeCount',{count:filtered.length})}>{categoryItems.filter(category=>category.id===tab).map(category=><span key={category.id}><button type="button" className="text-link manage-category-recipes" aria-label={t("manageCategoryRecipes",{name:category.name})} onClick={()=>setManageRecipes(category)}>{t("manageRecipes")}</button></span>)}<PantrySortMenu value={sort} onChange={setSort} kind="recipes"/></DirectoryListHeader>
-      <button type="button" className="primary recipe-fab directory-fab" onClick={() => setEditing(null)} aria-label={t("directoryCreateRecipe")}><Plus size={18} aria-hidden="true"/><span>{t("directoryCreateRecipe")}</span></button>
+      <button type="button" className="primary recipe-fab directory-fab" onClick={() => setCreating(null)} aria-label={t("directoryCreateRecipe")}><Plus size={18} aria-hidden="true"/><span>{t("directoryCreateRecipe")}</span></button>
       <div className="recipe-grid recipe-list">
-        {filtered.map(r=>{const {nutrition,perServing}=recipeCardRange(r,familyCatalog,i18n.language,stock),basis=t(perServing?"compactPerServing":"recipeListWholeBasis"),hasMacros=(["protein","carbs","fat"] as const).some(key=>nutrition[key]!==null);return <article className="recipe-card recipe-list-row" key={r.id} onClick={e=>{if(!(e.target as HTMLElement).closest("button,a,input,select,dialog"))navigate("/recipes/"+encodeURIComponent(r.id))}}>
+        {filtered.map(r=>{const {nutrition,perServing}=recipeCardRange(r,familyCatalog,i18n.language,stock),basis=t(perServing?"compactPerServing":"recipeListWholeBasis"),hasMacros=(["protein","carbs","fat"] as const).some(key=>nutrition[key]!==null);return <DirectoryObjectRow key={r.id} name={r.name} kind="recipe"
+          duplicate={()=>setCreating({...recipeDraft(r),name:t('copyObjectName',{name:r.name})})}
+          remove={isBuiltInRecipe(r)?undefined:()=>void confirmDelete("recipe",r.name,()=>softDelete(recipes,r.id))}>
+          <article className="recipe-card recipe-list-row" onClick={e=>{if(!(e.target as HTMLElement).closest("button,a,input,select,dialog"))navigate("/recipes/"+encodeURIComponent(r.id))}}>
           {r.photo&&<img className="recipe-thumbnail" src={r.photo} alt="" loading="lazy"/>}
           <div className="recipe-body"><h3><a href={routeHref("/recipes/"+encodeURIComponent(r.id))} onClick={e=>{e.preventDefault();navigate("/recipes/"+encodeURIComponent(r.id))}}>{r.name}</a></h3>
           {isBuiltInRecipe(r)&&<div className="recipe-reference-badge"><BuiltInRecipeSource/></div>}
           <p className="recipe-metadata">{nutrition.calories===null?t(r.lines.some(l=>l.source==='family')?'familyNutritionUnavailable':hasMacros?'recipeListCaloriesMissing':'nutritionNotRecorded'):<NumberUnit value={formatNutritionRange(nutrition.calories)} unit="kcal"/>} / {basis}</p>
           {hasMacros&&<p className="macro-summary recipe-macros">{(['protein','carbs','fat'] as const).map((key,index)=><Fragment key={key}>{index>0&&' · '}<span className="recipe-macro">{t(key==='carbs'?'recipeListCarbs':key)} {nutrition[key]===null?<span className="recipe-nutrient-unavailable">{t('notRecorded')}</span>:<NumberUnit value={formatNutritionRange(nutrition[key]!)} unit="g"/>}</span></Fragment>)}</p>}</div>
-          {!isBuiltInRecipe(r)&&<Actions edit={()=>setEditing(r)} remove={async()=>{await confirmDelete("recipe",r.name,async()=>{await softDelete(recipes,r.id)})}}/>}
-        </article>})}
+        </article></DirectoryObjectRow>})}
       </div>
       {!items.length && !builtInRecipeItems(i18n.language).length && (
         <Empty heading={t("noRecipesYet")} />
@@ -118,11 +121,11 @@ export function Recipes({
       </div>
       {manage&&<RecipeCategoryManager items={categoryItems} close={closeCategoryManager} onDeleted={id=>{if(tab===id)setTab("")}}/>}
       {manageRecipes && <CategoryRecipeManager key={manageRecipes.id} category={manageRecipes} close={() => setManageRecipes(null)} notice={notice} />}
-      {editing !== undefined && (
+      {creating !== undefined && (
         <RecipeEditor
-          item={editing}
+          item={null} duplicate={creating??undefined}
           pantry={pantry}
-          close={() => setEditing(undefined)}
+          close={() => setCreating(undefined)}
           notice={notice}
         />
       )}
@@ -162,27 +165,30 @@ function CategoryRecipeManager({ category, close, notice }: { category: RecipeCa
 
 export function RecipeEditor({
   item,
+  duplicate,
   pantry,
   close,
   notice,
 }: {
   item: Recipe | null;
+  duplicate?:RecipeDraft;
   pantry: PantryItem[];
   close: () => void;
   notice: Notice;
 }) {
   const { t,i18n } = useTranslation();
+  const source=item??duplicate;
   const familyCatalog=useFamilies(pantry);
-  const [categoryIds, setCategoryIds] = useState(item?.categoryIds ?? []);
-  const [lines, setLines] = useState<EditorLine[]>(()=>identifyRecipeLines((item?.lines ?? []).map(templateEditorLine)));
-  const [instructions,setInstructions]=useState(item?.instructions??'');
+  const [categoryIds, setCategoryIds] = useState(source?.categoryIds ?? []);
+  const [lines, setLines] = useState<EditorLine[]>(()=>identifyRecipeLines((source?.lines ?? []).map(templateEditorLine)));
+  const [instructions,setInstructions]=useState(source?.instructions??'');
   const [editingMethod,setEditingMethod]=useState(false);
-  const [groups,setGroups]=useState<IngredientGroup[]>(item?.ingredientGroups??[]);
+  const [groups,setGroups]=useState<IngredientGroup[]>(source?.ingredientGroups??[]);
   const [busy, setBusy] = useState(false);
-  const [draftName,setDraftName]=useState(item?.name??'');
-  const [yieldText,setYieldText]=useState(String(recipeYield(item??{})));
+  const [draftName,setDraftName]=useState(source?.name??'');
+  const [yieldText,setYieldText]=useState(String(recipeYield(source??{})));
   const adjustYield=(delta:number)=>setYieldText(value=>String(Math.max(0.01,Number(value)+delta)));
-  const [photo, setPhoto] = useState(item?.photo ?? "");
+  const [photo, setPhoto] = useState(source?.photo ?? "");
   const [reading, setReading] = useState(false);
   const pendingFamilyUnit=lines.some(l=>familyUnitNeedsReview(l,familyCatalog));
   const template=lines.filter(line=>!familyUnitNeedsReview(line,familyCatalog)).map(templateLine);
@@ -209,7 +215,7 @@ export function RecipeEditor({
         ingredientGroups:groups,
         instructions,
         stickyNote: String(f.get("stickyNote")).trim(),
-        category: item?.category ?? "",
+        category: source?.category ?? "",
         categoryIds,
         photo,
       });
@@ -243,9 +249,9 @@ export function RecipeEditor({
         <fieldset className="category-assignments">
           <legend>{t("recipeCategoriesMultiple")}</legend>
           <RecipeCategoryPicker pills value={categoryIds} onToggle={(id, included) => setCategoryIds(previous => included ? [...new Set([...previous, id])] : previous.filter(value => value !== id))} />
-          {item?.category && (
+          {source?.category && (
             <small>
-              {t("legacyCategory")}: {item.category}
+              {t("legacyCategory")}: {source.category}
             </small>
           )}
         </fieldset>
@@ -291,7 +297,7 @@ export function RecipeEditor({
             name="stickyNote"
             className="sticky-input"
             rows={2}
-            defaultValue={item?.stickyNote}
+            defaultValue={source?.stickyNote}
           />
         </label>
         </div>

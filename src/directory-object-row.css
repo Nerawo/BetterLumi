@@ -1,0 +1,37 @@
+.directory-object-row {
+ isolation:isolate;
+ touch-action:pan-y;
+ -webkit-touch-callout:none;
+ -webkit-user-select:none;
+ user-select:none;
+}
+.directory-object-row .object-row-content {
+ position:relative;
+ background-color:var(--bg);
+ touch-action:pan-y;
+}
+.directory-object-row:is([data-gesture="swipe"],[data-revealed]) .object-row-content {
+ transform:translateX(calc(0px - var(--reveal)));
+}
+/* Keep the list background visible and expose only the uncovered action. */
+.directory-object-row:is([data-gesture="swipe"],[data-revealed]) > .object-delete {
+ clip-path:inset(0 0 0 calc(100% - var(--reveal)));
+}
+.directory-object-row .object-row-actions {
+ position: absolute;
+ inset: 0 0 0 auto;
+ display: flex;
+ align-items: stretch;
+}
+.directory-object-row .object-row-actions button {
+ background: var(--surface);
+ border: 0;
+ border-radius: 0;
+ color: var(--ink);
+}
+.object-row-actions:not(:focus-within) {
+ clip-path:inset(50%);
+}
+.object-row-actions:focus-within {
+ z-index:2;
+}

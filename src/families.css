@@ -115,7 +115,8 @@
 .pantry-list .pantry-secondary-line > .pantry-source-line {grid-column:1;grid-row:2;align-self:center;margin:0}
 @media(max-width:360px){.pantry-list .pantry-row:not(.family-parent) .pantry-row-content {grid-template-rows:auto auto minmax(34px,auto)}}
 .pantry-list .pantry-row .pantry-row-content .macro-summary {grid-column:1;grid-row:3;margin:0}
-.pantry-list > .pantry-row :is(.pantry-source-line,.macro-summary) {padding-inline-end:var(--family-member-indent)}
+.pantry-list > .pantry-row :is(.pantry-source-line,.macro-summary),
+.pantry-list > .directory-object-row .pantry-row :is(.pantry-source-line,.macro-summary) {padding-inline-end:var(--family-member-indent)}
 .pantry-list .pantry-row .has-secondary-actions :is(.pantry-source-line,.macro-summary) {padding-inline-end:0}
 .pantry-list .pantry-row .pantry-secondary-line > .actions {position:absolute;inset:auto 0 0 auto}
 .pantry-list .pantry-row .pantry-secondary-line > .actions button {display:grid;place-items:center;padding:0}

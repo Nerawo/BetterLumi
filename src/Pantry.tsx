@@ -1,3 +1,6 @@
+import {DirectoryObjectRow} from './DirectoryObjectRow';
+import {confirmDelete} from './DeleteConfirmation';
+import {softDelete} from './domain';
 import {JournalServingUnits,asConversion,type UnitDraft} from './JournalServingUnits';
 import {PantryRowContent} from './PantryRowContent';
 import {FamilyEditor,PantryFamilyRow,useFamilies} from './FamilyUI';
@@ -67,6 +70,7 @@ export function Pantry({
   const [sort, setSort] = useState<PantrySort>("name-asc");
   const matchedFoods=searchFoodChoices(items,search,"",tags).filter(c=>!preferences[c.item.id]?.archived);
   const [editing, setEditing] = useState<PantryItem | null | undefined>();
+  const [copy,setCopy]=useState<{item:PantryItem;familyIds:string[];preference?:IngredientPreference}>();
   const catalog=useFamilies(items),[familyEditor,setFamilyEditor]=useState<IngredientFamily|null>();
   const [adding,setAdding]=useState(false),addRef=useRef<HTMLDivElement>(null);
   useEffect(()=>{
@@ -113,6 +117,9 @@ export function Pantry({
           const {basis,nutrition}=pantryListNutrition(i);
           const secondary=ingredientSecondaryNames(i);
           return (
+          <DirectoryObjectRow key={i.id} kind="ingredient" name={i.name}
+            duplicate={()=>setCopy({item:structuredClone(i),familyIds:catalog.families.filter(f=>f.memberIds.includes(i.id)).map(f=>f.id),preference:preferences[i.id]})}
+            remove={()=>void confirmDelete("ingredient",i.name,()=>softDelete(db.ingredients,i.id))}>
           <article
             className="pantry-row"
             key={i.id}
@@ -129,7 +136,7 @@ export function Pantry({
               macros={(['protein','carbs','fat'] as const).some(k=>nutrition[k]!=null)?(['protein','carbs','fat'] as const).filter(k=>nutrition[k]!=null).map((k,index)=><Fragment key={k}>{index>0&&' · '}{t(k)} <NumberUnit value={round(nutrition[k])} unit="g"/></Fragment>):t('nutritionNotRecorded')}
               actions={familyAction&&<div className="actions">{familyAction}</div>}
             />
-          </article>
+          </article></DirectoryObjectRow>
         );};
   return (
     <>
@@ -154,11 +161,11 @@ export function Pantry({
       {familyEditor!==undefined&&<FamilyEditor initialTags={familyEditor?catalog.familyTags[familyEditor.id]:undefined} family={familyEditor??undefined} catalog={catalog} items={items} close={()=>setFamilyEditor(undefined)}/>}
       {!familyCount&&!standaloneFoods.length && <p className="collection-empty">{t("emptySearch")}</p>}
       {managingIngredient&&<IngredientManagement choice={managingIngredient} preference={preferences[managingIngredient.item.id]} close={()=>setManagingIngredient(null)} notice={notice}/>}
-      {editing !== undefined && (
+      {(copy||editing !== undefined) && (
         <PantryEditor
-          item={editing}
+          item={editing??null} duplicate={copy}
           preference={editing?preferences[editing.id]:undefined}
-          close={() => setEditing(undefined)}
+          close={() => {setEditing(undefined);setCopy(undefined)}}
           notice={notice}
         />
       )}
@@ -167,6 +174,7 @@ export function Pantry({
 }
 export function PantryEditor({
   item,
+  duplicate,
   preference,
   statusMessage="",
   initialName="",
@@ -176,6 +184,7 @@ export function PantryEditor({
   notice,
 }: {
   item: PantryItem | null;
+  duplicate?:{item:PantryItem;familyIds:string[];preference?:IngredientPreference};
   preference?:IngredientPreference;
   statusMessage?:string;
   initialName?:string;
@@ -188,41 +197,43 @@ export function PantryEditor({
   const storedFamilies=useLiveQuery(()=>db.ingredientFamilies.toArray(),[]);
   const families=(storedFamilies??[]).filter(f=>!f.deletedAt&&f.id!==origin?.family.id);
   if(origin)families.unshift(origin.family);
-  const [membershipChanges,setMembershipChanges]=useState(()=>new Map<string,boolean>(origin?[[origin.family.id,true]]:[]));
+  const [membershipChanges,setMembershipChanges]=useState(()=>new Map<string,boolean>(origin?[[origin.family.id,true]]:duplicate?.familyIds.map(id=>[id,true])));
   const selectedFamilies=families.filter(f=>membershipChanges.get(f.id)??(!!item&&f.memberIds.includes(item.id)));
   const [choosingFamilies,setChoosingFamilies]=useState(false);
   const [offer,setOffer]=useState<Awaited<ReturnType<typeof ingredientReplacementOffer>>>();
-  const [draftName,setDraftName]=useState(item?.name??initialName);
-  const [aliases,setAliases]=useState(item?ingredientAliases(item).join("、"):"");
-  const [brand,setBrand]=useState(item?.brand??"");
+  const source=item??duplicate?.item;
+  const sourcePreference=preference??duplicate?.preference;
+  const [draftName,setDraftName]=useState(duplicate?t('copyObjectName',{name:duplicate.item.name}):source?.name??initialName);
+  const [aliases,setAliases]=useState(source?ingredientAliases(source).join("、"):"");
+  const [brand,setBrand]=useState(source?.brand??"");
   const [nutrition, setNutrition] = useState<Nutrition>(
-    item
+    source
       ? {
-          calories: item.calories,
-          protein: item.protein,
-          carbs: item.carbs,
-          fat: item.fat,
+          calories: source.calories,
+          protein: source.protein,
+          carbs: source.carbs,
+          fat: source.fat,
         }
       : unknownNutrition(),
   );
-  const [tagIds,setTagIds]=useState<string[]>(item?.tagIds??[]);
-  const [basis, setBasis] = useState<"100g" | "serving">(item?.basis ?? "100g");
-  const [referenceAmount,setReferenceAmount]=useState<number|null>(item?.referenceAmount??100);
-  const [referenceUnit,setReferenceUnit]=useState<"g"|"mL">(item?.referenceUnit??"g");
-  const [servingUnit,setServingUnit]=useState<"g"|"mL">(item?.servingUnit??"g");
+  const [tagIds,setTagIds]=useState<string[]>(source?.tagIds??[]);
+  const [basis, setBasis] = useState<"100g" | "serving">(source?.basis ?? "100g");
+  const [referenceAmount,setReferenceAmount]=useState<number|null>(source?.referenceAmount??100);
+  const [referenceUnit,setReferenceUnit]=useState<"g"|"mL">(source?.referenceUnit??"g");
+  const [servingUnit,setServingUnit]=useState<"g"|"mL">(source?.servingUnit??"g");
   const [servingGrams, setServingGrams] = useState<number | null>(
-    item?.servingGrams ?? null,
+    source?.servingGrams ?? null,
   );
   const [nutritionSource, setNutritionSource] = useState<
     PantryItem["nutritionSource"]
-  >(item?.nutritionSource ?? "manual");
-  const [recognition, setRecognition] = useState(item?.labelRecognition);
+  >(source?.nutritionSource ?? "manual");
+  const [recognition, setRecognition] = useState(source?.labelRecognition);
   const [openingPreference]=useState(preference);
-  const initialUnits=openingPreference?.units??(item?.consumptionUnit?[item.consumptionUnit]:[]);
+  const initialUnits=sourcePreference?.units??(source?.consumptionUnit?[source.consumptionUnit]:[]);
   const [unitRows,setUnitRows]=useState<UnitDraft[]>(()=>initialUnits.map((unit,id)=>({...unit,id})));
   const baseUnit=ingredientBaseUnit({basis,referenceUnit,servingUnit});
-  const initialPreferred=initialUnits.findIndex(unit=>unit.name===preference?.preferred);
-  const [preferred,setPreferred]=useState(initialPreferred>=0?String(initialPreferred):preference?.preferred??(basis==='serving'?'serving':baseUnit));
+  const initialPreferred=initialUnits.findIndex(unit=>unit.name===sourcePreference?.preferred);
+  const [preferred,setPreferred]=useState(initialPreferred>=0?String(initialPreferred):sourcePreference?.preferred??(basis==='serving'?'serving':baseUnit));
   const units=unitRows.map(row=>asConversion(row,baseUnit));
   const invalidUnits=units.some(unit=>!validConsumptionUnit(unit)||unit.unit!==baseUnit)||new Set(units.map(unit=>unit.name.toLowerCase())).size!==units.length;
   const [showUnitError,setShowUnitError]=useState(false);
@@ -255,6 +266,7 @@ export function PantryEditor({
         servingGrams,
         referenceAmount: referenceAmount ?? undefined, referenceUnit, servingUnit,
         consumptionUnit: units[0]??null,
+        ...(duplicate?{photo:source?.photo,labelPhoto:source?.labelPhoto}:{}),
         nutritionSource,
         labelRecognition: recognition,
       };

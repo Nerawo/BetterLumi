@@ -22,7 +22,10 @@ for(const mode of ['create','edit'])for(const language of ['zh','en'])test('touc
   const editor=page.locator('.journal-recipe-editor'),section=editor.locator('.journal-group-editor');
   let ids:string[]=[];
   const open=async()=>{
-    if(mode==='edit')await page.locator('.recipe-list-row').filter({hasText:recipe.name}).locator('.actions button').first().tap();
+    if(mode==='edit'){
+      if(!await page.locator('.recipe-detail-modal').isVisible())await page.getByRole('link',{name:recipe.name,exact:true}).tap();
+      await page.locator('.recipe-detail-modal .recipe-edit-trigger').tap();
+    }
     else{
       await page.locator('.recipe-fab').tap();await editor.locator('[name=name]').fill(recipe.name);
       for(const line of recipe.lines){

@@ -3,6 +3,7 @@ import {stockViews,liveStockLines} from './stock-view';
 import {livePreparation,needsUnitReview} from './live-nutrition';
 import {useFamilies} from './FamilyUI';
 import type {RecipeLine} from './domain';
+import {recipeDraft} from './recipe-copy';
 import {saveMealRecipeVersion} from './families';
 import {resolveFamilyPreparation,templateEditorLine,templateLine,type EditorLine} from './family-preparation';
 import {recipeNutritionRange} from './recipe-nutrition-range';
@@ -198,11 +199,12 @@ export function AddFood({draft,recipes,pantry,close,notice:notify}:AddFoodProps)
     if (!variationName?.trim()) return;
     try {
       await saveMealRecipeVersion(original,{
-        ...(original ?? { ...stamp(), instructions: "", stickyNote: "" }),
         ...(update ? changed(original!) : stamp()),
-        name: variationName.trim(),
-        servings: update?recipeYield(original!):sourceBasis==='selected'?lineServings:1,
-        lines: structuredClone(update&&sourceBasis==='selected'?scaleRecipeLines(lines,recipeYield(original!)/lineServings):lines),
+        ...recipeDraft(original,{
+          name:variationName.trim(),
+          servings:update?recipeYield(original!):sourceBasis==='selected'?lineServings:1,
+          lines:update&&sourceBasis==='selected'?scaleRecipeLines(lines,recipeYield(original!)/lineServings):lines,
+        }),
       },!!initial);
       notice(t(update ? "originalUpdated" : "variationSaved"));
     } catch(error) {
