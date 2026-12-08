@@ -418,7 +418,7 @@ export function AddFood({draft,recipes,pantry,close,notice:notify}:AddFoodProps)
                 </button></div>
                 {ingredient?.brand&&<small>{ingredient.brand}</small>}
                 {builtIn&&<><small>{referencePreparation(builtIn,i18n.language)}</small><ReferenceSourceInfo source={builtIn}/></>}
-                {ingredientPicking&&<IngredientPicker items={pantry} close={()=>setIngredientPicking(false)} onSelect={item=>chooseIngredient(item.id)} onSelectBuiltIn={item=>chooseIngredient(item.id)}/>}
+                {ingredientPicking&&<IngredientPicker onFamily="resolve" items={pantry} close={()=>setIngredientPicking(false)} onSelect={item=>chooseIngredient(item.id)} onSelectBuiltIn={item=>chooseIngredient(item.id)}/>}
               </>
             )}
             {(source === "quick") && (<label>

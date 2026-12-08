@@ -1,5 +1,5 @@
 import {useFamilies} from './FamilyUI';
-import {defaultFamilyUnit,familyMembers} from './families';
+import {defaultFamilyUnit,familyCandidates,familyMembers} from './families';
 import type {IngredientFamily} from './db';
 import type {MemberCreationOrigin} from './ingredient-family-membership';
 import {PantryEditor} from './Pantry';
@@ -21,7 +21,8 @@ import {round} from './domain';
 type PickerSelection =
  | {memberSelection:{origin:MemberCreationOrigin;created:(id:string)=>void;excluded:ReadonlySet<string>;add:(ids:string[])=>void};onSelect?:never;onSelectBuiltIn?:never}
  | {memberSelection?:never;onSelect:(item:PantryItem)=>void;onSelectBuiltIn?:(item:BuiltInFood)=>void};
-export function IngredientPicker({items,current,memberSelection,onSelect,onSelectBuiltIn,close,onChooseStoredFood,onFamily}:PickerSelection & {current?:{kind:'family'|'ingredient';id:string};onFamily?:(family:IngredientFamily,unit:string)=>void;items:PantryItem[];close:()=>void;onChooseStoredFood?:()=>void}){
+export function IngredientPicker({items,current,memberSelection,onSelect,onSelectBuiltIn,close,onChooseStoredFood,onFamily}:PickerSelection & {current?:{kind:'family'|'ingredient';id:string};onFamily:false|'resolve'|((family:IngredientFamily,unit:string)=>void);items:PantryItem[];close:()=>void;onChooseStoredFood?:()=>void}){
+ const [familyId,setFamilyId]=useState<string>();
  const [selected,setSelected]=useState<string[]>([]);
  const [created,setCreated]=useState<string[]>([]);
  const [creating,setCreating]=useState(false),[message,setMessage]=useState('');
@@ -46,16 +47,19 @@ export function IngredientPicker({items,current,memberSelection,onSelect,onSelec
    if(familyNameMatches(family)||matchIds.has(member.item.id))candidates.set(member.item.id,member);
   }
  }
- const results=[...candidates.values()].filter(choice=>(!memberSelection?.excluded.has(choice.item.id)||created.includes(choice.item.id))&&!preferences[choice.item.id]?.archived&&(choice.kind==='user'||!!memberSelection||!!onSelectBuiltIn));
+ const resolving=catalog.families.find(f=>f.id===familyId);
+ const results=(familyId?familyCandidates({familyId},catalog):[...candidates.values()]).filter(choice=>(!memberSelection?.excluded.has(choice.item.id)||created.includes(choice.item.id))&&!preferences[choice.item.id]?.archived&&(choice.kind==='user'||!!memberSelection||!!onSelectBuiltIn));
  if(creating)return createPortal(<PantryEditor item={null} statusMessage={message} initialName={search.trim()} notice={setMessage} origin={memberSelection?.origin} onCreated={memberSelection?item=>{memberSelection.created(item.id);setCreated(ids=>[...ids,item.id]);setSelected(ids=>[...ids,item.id]);setSearch('');setTag('')}:onSelect} close={()=>setCreating(false)}/>,document.body);
- return createPortal(<Modal title={t(memberSelection?'familyAddMember':'ingredientPickerTitle')} close={close} className={'ingredient-picker-modal'+(memberSelection?' family-member-picker':'')}>
+ return createPortal(<Modal title={familyId?t('familyChoose',{name:resolving?.name??''}):t(memberSelection?'familyAddMember':'ingredientPickerTitle')} close={close} className={'ingredient-picker-modal'+(memberSelection?' family-member-picker':'')}>
+  {familyId?<button type="button" className="text-link ingredient-create-trigger" style={{minHeight:44,marginInline:16,textAlign:'start'}} onClick={()=>setFamilyId(undefined)}>‹ {t('ingredientPickerTitle')}</button>:<>
   <div className="ingredient-picker-search" onKeyDown={event=>{if(event.key==='Enter')event.preventDefault()}}><label className="search"><Search size={17}/><span className="sr-only">{t('ingredientPickerSearch')}</span><input type="search" value={search} placeholder={t('ingredientPickerSearch')} onChange={event=>setSearch(event.target.value)}/></label></div>
   {message&&<p role="alert">{message}</p>}
   <button type="button" className="text-link ingredient-create-trigger" style={{minHeight:44,marginInline:16,textAlign:"start"}} onClick={()=>{setMessage('');setCreating(true)}}>+ {t("inlineNewIngredient")}</button>
   {onChooseStoredFood&&<button type="button" className="text-link ingredient-stored-trigger" style={{minHeight:44,marginInline:16,textAlign:'start'}} onClick={onChooseStoredFood}>{t('storageAddBatch')}</button>}
   <IngredientTagNavigation items={tags} active={activeTag} onChange={setTag}/>
+  </>}
   <div className="ingredient-picker-results" ref={node=>{if(node)node.scrollTop=resultScroll.current}} onScroll={event=>{resultScroll.current=event.currentTarget.scrollTop}} role="list" aria-label={t('ingredientPickerResults')}>
-   {onFamily&&families.map(f=><button type="button" className="ingredient-picker-result family-picker-option" aria-current={current?.kind==='family'&&current.id===f.id||undefined} data-family-option={f.id} key={f.id} onClick={()=>onFamily(f,defaultFamilyUnit(f,catalog))}><span className="grow"><strong>{f.name}{(current?.kind==='family'&&current.id===f.id)&&<Check size={12}/>}</strong><small>{t('familyTitle')}</small></span></button>)}
+   {!familyId&&onFamily&&families.map(f=><button type="button" className="ingredient-picker-result family-picker-option" aria-current={current?.kind==='family'&&current.id===f.id||undefined} data-family-option={f.id} key={f.id} onClick={()=>{if(onFamily==='resolve'){resultScroll.current=0;setFamilyId(f.id)}else onFamily(f,defaultFamilyUnit(f,catalog))}}><span className="grow"><strong>{f.name}{(current?.kind==='family'&&current.id===f.id)&&<Check size={12}/>}</strong><small>{t('familyTitle')}</small></span></button>)}
    {results.map(choice=>{
     if(memberSelection){
      const user=choice.kind==='user'?pantryListNutrition(choice.item):undefined;
@@ -74,7 +78,7 @@ export function IngredientPicker({items,current,memberSelection,onSelect,onSelec
      </button>;
     }
     if(choice.kind==='built-in'){const item=choice.item;return <div className="reference-picker-row" role="listitem" key={item.id} data-reference-id={item.id}><button type="button" className="ingredient-picker-result" aria-current={current?.kind==='ingredient'&&current.id===item.id||undefined} onClick={()=>onSelectBuiltIn?.(item)}><strong>{referenceName(item,i18n.language)}{(current?.kind==='ingredient'&&current.id===item.id)&&<Check size={12}/>}</strong><small className="reference-nutrition">{referenceNutritionSummary(item)}</small></button><ReferenceSourceInfo source={item}/></div>}const item=choice.item;return <button type="button" className="ingredient-picker-result" key={item.id} aria-current={current?.kind==='ingredient'&&current.id===item.id||undefined} data-ingredient-id={item.id} onClick={()=>onSelect(item)}><span className="grow"><strong>{item.name}{(current?.kind==='ingredient'&&current.id===item.id)&&<Check size={12}/>}</strong>{ingredientSecondaryNames(item).length>0&&<small>{ingredientSecondaryNames(item).join(' · ')}</small>}</span><small>{item.basis==='serving'?t('servingUnit'):`${nutritionReference(item).amount} ${nutritionReference(item).unit}`}</small></button>})}
-   {!results.length&&!families.length&&<p className="collection-empty">{t('ingredientPickerEmpty')}</p>}
+   {!results.length&&(familyId||!families.length)&&<p className="collection-empty">{t('ingredientPickerEmpty')}</p>}
   </div>
   {memberSelection&&<div className="form-actions member-picker-footer">
    <button type="button" onClick={close}>{t('cancel')}</button>

@@ -1,4 +1,3 @@
-import {journalEditValue} from './journal-quantity';
 import {newId} from './ids';
 import {JournalDraftQuantity} from './JournalDraftQuantity';
 import {DraftIngredientRow} from './DraftIngredientRow';
@@ -146,7 +145,6 @@ export function RecipeLineEditor({lines,setLines:onSetLines,pantry,compact=false
          {reference?<>{stateLabel}{showSourceInfo&&!mealDraft&&<> · <ReferenceSourceInfo source={reference}/></>}</>
            :line.draftFamilyId?t('familyTitle'):line.source==='batch'?t('storageTab'):!displayItem?t('sourceMissing'):displayItem.brand?.trim().toLowerCase()!==displayName.trim().toLowerCase()?displayItem.brand:null}
        </div>{unsupported&&<small className="draft-unit-warning">{t('draftUnsupportedUnit',{unit:unitLabel(line.unit)})} <button type="button" onClick={()=>setPicking(index)}>{t('replaceIngredient')}</button></small>}</>}</div>
-       {actual&&familySlot&&line.unit!==familySlot.unit&&<small className="draft-source">{t('familyConvertedFrom',{quantity:journalEditValue(familySlot.quantity),unit:familyUnitLabel(familySlot,familySlot.unit,catalog!,i18n.language)})}</small>}
        <div className="recipe-line-amounts draft-amount">{amountControl}
        <span aria-hidden="true" className="journal-amount-ink"/>
        <DraftMenu directUnit={{value:line.unit,label:unitLabel(line.unit),name:displayName,fixed:validOptions.length===0||(validOptions.length===1&&validOptions[0].value===line.unit),options:validOptions,change:unit=>{
@@ -193,6 +191,6 @@ export function RecipeLineEditor({lines,setLines:onSetLines,pantry,compact=false
     quantity:prev?.quantity??(unit==='g'||unit==='mL'?100:1),unit:prev?.unit??unit,
    }));
    setLines(picking==='add'?[...lines,line]:lines.map((l,i)=>i===picking?line:l));setPicking(null);
-  }:undefined} onChooseStoredFood={groups&&allowStored?()=>{setStoredPicking(picking);setPicking(null)}:undefined} items={pantry} close={()=>setPicking(null)} onSelect={item=>chooseFood(userChoice(item))} onSelectBuiltIn={item=>chooseFood({kind:'built-in',item})}/>}
+  }:false} onChooseStoredFood={groups&&allowStored?()=>{setStoredPicking(picking);setPicking(null)}:undefined} items={pantry} close={()=>setPicking(null)} onSelect={item=>chooseFood(userChoice(item))} onSelectBuiltIn={item=>chooseFood({kind:'built-in',item})}/>}
  </div>;
 }

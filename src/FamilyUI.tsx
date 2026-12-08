@@ -102,7 +102,7 @@ export function FamilyEditor({family,catalog,items,close,initialTags=[]}:{initia
     </div>
    </form>
   </Modal>
- {adding&&<IngredientPicker items={items} memberSelection={{origin:{family:draft,persisted:!!family},created:id=>setDraft(current=>({...current,revision:family?current.revision+1:current.revision,memberIds:[...current.memberIds,id]})),excluded:new Set(draft.memberIds),add:addMembers}}
+ {adding&&<IngredientPicker onFamily={false} items={items} memberSelection={{origin:{family:draft,persisted:!!family},created:id=>setDraft(current=>({...current,revision:family?current.revision+1:current.revision,memberIds:[...current.memberIds,id]})),excluded:new Set(draft.memberIds),add:addMembers}}
    close={closePicker}/>}
  </>;
 }

@@ -68,7 +68,7 @@ export function familyAmount(line:FamilyLine,target:FoodChoice,c:FamilyCatalog){
  }
  return Number.isFinite(quantity)&&(quantity>0||line.quantity===0)?{quantity,unit:preferred}:null;
 }
-export function familyCandidates(line:FamilyLine,c:FamilyCatalog){
+export function familyCandidates(line:Pick<FamilyLine,'familyId'>,c:FamilyCatalog){
  const f=c.families.find(f=>f.id===line.familyId);
  if(!f)return [];
  const members=familyMembers(f,c),active=members.filter(m=>f.inUseIds.includes(m.item.id));
